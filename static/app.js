@@ -1,11 +1,12 @@
 'use strict';
-/* Student page: sign in (student or TA/instructor), chat with the AI TA, feedback, Python practice. */
+/* Student page: sign in (student or TA/instructor), chat with the AI TA, lectures, Python practice, feedback. */
 
 const state = {
   me: null,
   conversationId: null,
   streaming: false,
   practiceStarted: false,
+  lecturesStarted: false,
 };
 
 // ------------------------------------------------------------------ sign in
@@ -71,6 +72,17 @@ function renderQuota() {
   box.classList.toggle('low', remaining > 0 && budget > 0 && remaining / budget < 0.2);
 }
 
+function applyQuota(quota) {
+  if (quota && state.me) {
+    Object.assign(state.me, quota);
+    renderQuota();
+  }
+}
+
+function userKey() {
+  return state.me.student_no || 'staff';
+}
+
 function showApp() {
   const me = state.me;
   $('#login-view').classList.add('hidden');
@@ -83,16 +95,24 @@ function showApp() {
   renderQuota();
   loadConversations();
   showWelcome();
+  const view = (location.hash || '').slice(1);
+  if (['lectures', 'practice'].includes(view)) switchView(view);
 }
 
 function switchView(view) {
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   $('#chat-view').classList.toggle('hidden', view !== 'chat');
+  $('#lectures-view').classList.toggle('hidden', view !== 'lectures');
   $('#practice-view').classList.toggle('hidden', view !== 'practice');
   $('#toggle-sidebar').classList.toggle('hidden', view !== 'chat');
+  history.replaceState(null, '', view === 'chat' ? location.pathname : `#${view}`);
   if (view === 'practice' && !state.practiceStarted) {
     state.practiceStarted = true;
-    Practice.start({ storageKey: `aita-practice-${state.me.student_no || 'staff'}` });
+    Practice.start({ storageKey: `aita-practice-${userKey()}` });
+  }
+  if (view === 'lectures' && !state.lecturesStarted) {
+    state.lecturesStarted = true;
+    Lectures.start({ storageKey: `aita-lectures-${userKey()}`, onQuota: applyQuota });
   }
   if (view === 'chat') $('#chat-input').focus();
 }
@@ -138,7 +158,9 @@ function showWelcome() {
       el('li', {}, 'where you\'re stuck on an assignment (I\'ll give hints, not answers)'),
       el('li', {}, 'an error in your code you don\'t understand'),
       el('li', {}, 'reviewing a topic before an exam')),
-    el('div', { class: 'muted small', style: 'margin-top:8px' }, 'Click the [1], [2] marks in an answer to see the course material it comes from.')));
+    el('div', { class: 'muted small', style: 'margin-top:8px' },
+      'Click the [1], [2] marks in an answer to see the course material it comes from. '
+      + 'To go through the slides page by page, open "Lectures".')));
   document.querySelectorAll('.conv-item').forEach((b) => b.classList.remove('active'));
 }
 
@@ -147,52 +169,18 @@ async function openConversation(id) {
   try {
     const conv = await api(`/api/conversations/${id}`);
     state.conversationId = conv.id;
-    messagesBox().replaceChildren();
+    const box = messagesBox();
+    box.replaceChildren();
     for (const m of conv.messages) {
-      if (m.role === 'user') addUserMessage(m.content);
-      else finishAssistant(addAssistantMessage(), m.content, m.sources, m.status, null);
+      if (m.role === 'user') addUserMessage(box, m.content);
+      else finishAssistant(addAssistantMessage(box), m.content, m.sources, m.status, null);
     }
-    scrollToBottom(true);
+    $('#messages').scrollTop = $('#messages').scrollHeight;
     loadConversations();
     $('#sidebar').classList.remove('open');
   } catch (err) {
     toast(err.message, true);
   }
-}
-
-// ------------------------------------------------------------------ messages
-
-function addUserMessage(text) {
-  if (messagesBox().querySelector('.welcome')) messagesBox().replaceChildren();
-  const node = el('div', { class: 'msg user' }, el('div', { class: 'bubble' }, text));
-  messagesBox().append(node);
-  return node;
-}
-
-function addAssistantMessage() {
-  const body = el('div', { class: 'md' }, el('div', { class: 'typing' }, el('span'), el('span'), el('span')));
-  const bubble = el('div', { class: 'bubble' }, body);
-  messagesBox().append(el('div', { class: 'msg assistant' }, bubble));
-  return body;
-}
-
-function finishAssistant(body, text, sources, status, error) {
-  if (text) renderAnswer(body, text, sources);
-  else body.replaceChildren();
-  const bubble = body.parentElement;
-  if (status === 'truncated') bubble.append(el('div', { class: 'note muted' }, '(The answer hit the length limit and was cut off.)'));
-  if (error) bubble.append(el('div', { class: 'note error' }, error));
-  else if (status === 'error' && !text) bubble.append(el('div', { class: 'note error' }, 'This answer failed.'));
-}
-
-function nearBottom() {
-  const box = $('#messages');
-  return box.scrollHeight - box.scrollTop - box.clientHeight < 120;
-}
-
-function scrollToBottom(force = false) {
-  const box = $('#messages');
-  if (force || nearBottom()) box.scrollTop = box.scrollHeight;
 }
 
 function autosize(textarea) {
@@ -204,79 +192,16 @@ async function sendMessage(text) {
   if (state.streaming || !text.trim()) return;
   state.streaming = true;
   $('#send-btn').disabled = true;
-  addUserMessage(text);
-  const body = addAssistantMessage();
-  scrollToBottom(true);
-
-  let answer = '';
-  let sources = [];
-  let renderPending = false;
-  const renderSoon = () => {
-    if (renderPending) return;
-    renderPending = true;
-    requestAnimationFrame(() => {
-      renderPending = false;
-      const stick = nearBottom();
-      body.innerHTML = renderMarkdown(answer);
-      if (stick) scrollToBottom(true);
-    });
-  };
-
-  try {
-    const resp = await fetch('/api/chat', {
-      method: 'POST', credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: text, conversation_id: state.conversationId }),
-    });
-    if (!resp.ok) {
-      let data = null;
-      try { data = await resp.json(); } catch { /* not JSON */ }
-      if (resp.status === 401) return logoutToLogin();
-      finishAssistant(body, '', [], 'error', errorMessage(data, resp.status));
-      if (resp.status === 402) refreshMe();
-      return;
-    }
-    const reader = resp.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let finished = false;
-    while (!finished) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      let cut;
-      while ((cut = buffer.indexOf('\n\n')) >= 0) {
-        const block = buffer.slice(0, cut);
-        buffer = buffer.slice(cut + 2);
-        for (const line of block.split('\n')) {
-          if (!line.startsWith('data: ')) continue;
-          const ev = JSON.parse(line.slice(6));
-          if (ev.type === 'meta') {
-            sources = ev.sources || [];
-            if (!state.conversationId) state.conversationId = ev.conversation_id;
-          } else if (ev.type === 'delta') {
-            answer += ev.text;
-            renderSoon();
-          } else if (ev.type === 'done') {
-            finished = true;
-            finishAssistant(body, answer, sources, ev.status, ev.error);
-            if (ev.quota && state.me) {
-              Object.assign(state.me, ev.quota);
-              renderQuota();
-            }
-          }
-        }
-      }
-    }
-    if (!finished) finishAssistant(body, answer, sources, 'error', 'The connection dropped. Reload the page to see the full answer.');
-    loadConversations();
-  } catch (err) {
-    finishAssistant(body, answer, sources, 'error', 'Network error. Please try again.');
-  } finally {
-    state.streaming = false;
-    $('#send-btn').disabled = false;
-    scrollToBottom();
-  }
+  if (messagesBox().querySelector('.welcome')) messagesBox().replaceChildren();
+  const result = await askInto(messagesBox(), { message: text, conversation_id: state.conversationId }, {
+    scroller: $('#messages'),
+    onSettled: () => { state.streaming = false; $('#send-btn').disabled = false; },
+  });
+  if (result.status === 401) return logoutToLogin();
+  if (result.status === 402) refreshMe();
+  if (result.conversationId) state.conversationId = result.conversationId;
+  applyQuota(result.quota);
+  loadConversations();
 }
 
 async function refreshMe() {

@@ -30,6 +30,7 @@ _load_dotenv(BASE_DIR / ".env")
 DATA_DIR = Path(os.environ.get("DATA_DIR") or (BASE_DIR / "data")).resolve()
 MATERIALS_DIR = DATA_DIR / "materials"
 INDEX_DIR = DATA_DIR / "index"
+SLIDES_DIR = DATA_DIR / "slides"
 DB_PATH = DATA_DIR / "app.db"
 STATIC_DIR = BASE_DIR / "static"
 
@@ -44,9 +45,10 @@ HISTORY_MESSAGES = 6            # earlier messages in the conversation sent alon
 HISTORY_MESSAGE_CHARS = 2500    # each earlier message is cut to this length
 RETRIEVAL_TOP_K = 8
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+MAX_ZIP_TOTAL_BYTES = 500 * 1024 * 1024
 ALLOWED_MATERIAL_SUFFIXES = {".pdf", ".ipynb", ".md", ".txt"}
 
 
 def ensure_dirs() -> None:
-    for d in (DATA_DIR, MATERIALS_DIR, INDEX_DIR):
+    for d in (DATA_DIR, MATERIALS_DIR, INDEX_DIR, SLIDES_DIR):
         d.mkdir(parents=True, exist_ok=True)

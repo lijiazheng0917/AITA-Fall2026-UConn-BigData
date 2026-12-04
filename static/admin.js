@@ -51,6 +51,7 @@ TAB_RENDERERS.overview = async function renderOverview() {
     ['Student questions', d.questions],
     ['Student spending', money(d.student_cost_usd, 4)],
     ['Staff testing spending', money(d.staff_cost_usd, 4)],
+    ['Slide notes (one-time)', money(d.notes_cost_usd, 4)],
     ['Sum of all budgets', money(d.total_budget_usd)],
     ['Feedback received', d.feedback],
   ];
@@ -217,7 +218,7 @@ TAB_RENDERERS.materials = async function renderMaterials() {
   const data = await call('/api/admin/materials');
   const idx = data.index;
 
-  const input = el('input', { type: 'file', multiple: true, accept: '.pdf,.ipynb,.md,.txt' });
+  const input = el('input', { type: 'file', multiple: true, accept: '.pdf,.ipynb,.md,.txt,.zip' });
   const uploadBtn = el('button', { type: 'button', class: 'primary' }, 'Upload');
   uploadBtn.addEventListener('click', async () => {
     if (!input.files.length) return toast('Choose files first', true);
@@ -246,6 +247,7 @@ TAB_RENDERERS.materials = async function renderMaterials() {
     el('td', {}, f.name),
     el('td', {}, formatSize(f.size)),
     el('td', {}, f.chunks === null || f.chunks === undefined ? '—' : String(f.chunks)),
+    el('td', {}, f.pages ? `${f.pages} slide${f.pages === 1 ? '' : 's'}, ${f.notes || 0} with AI notes` : ''),
     el('td', { class: 'small' }, f.warning ? el('span', { class: 'error' }, f.warning) : ''),
     el('td', {}, el('button', { type: 'button', class: 'small ghost danger', onclick: async () => {
       if (!confirm(`Delete "${f.name}"?`)) return;
@@ -255,7 +257,7 @@ TAB_RENDERERS.materials = async function renderMaterials() {
 
   content().replaceChildren(
     panel('Upload course materials',
-      el('p', { class: 'muted small' }, 'PDF, Jupyter notebooks (.ipynb), Markdown and plain text, up to 100 MB each. A file with the same name replaces the old version, which makes updating easy. Uploaded notebooks also appear in the students\' "Python practice" menu.'),
+      el('p', { class: 'muted small' }, 'PDF, Jupyter notebooks (.ipynb), Markdown and plain text, up to 100 MB each, or a .zip of them (folders such as "Week-01" are kept and used to group lectures and notebooks). A file with the same path replaces the old version. PDFs become page-by-page slides under "Lectures", with AI notes on each slide; notebooks appear in "Python practice".'),
       el('ul', { class: 'warn' }, el('li', {}, 'Don\'t upload homework solutions, unreleased exams or grading rubrics: anything the AI can see, a determined student may be able to get out of it.')),
       el('div', { class: 'form-row', style: 'margin-top:10px' }, input, uploadBtn)),
     panel('Uploaded materials',
@@ -263,7 +265,7 @@ TAB_RENDERERS.materials = async function renderMaterials() {
       (idx.warnings || []).length ? el('ul', { class: 'warn' }, idx.warnings.map((w) => el('li', {}, w))) : null,
       rows.length
         ? el('div', { class: 'table-wrap' }, el('table', { class: 'data' },
-          el('thead', {}, el('tr', {}, ['File', 'Size', 'Excerpts', 'Notes', ''].map((h) => el('th', {}, h)))),
+          el('thead', {}, el('tr', {}, ['File', 'Size', 'Excerpts', 'Lecture viewer', 'Warnings', ''].map((h) => el('th', {}, h)))),
           el('tbody', {}, rows)))
         : el('p', { class: 'muted' }, 'No materials yet.'),
       el('div', { style: 'margin-top:10px' }, el('button', { type: 'button', class: 'ghost', onclick: async () => {
@@ -364,6 +366,7 @@ TAB_RENDERERS.settings = async function renderSettings() {
   const embedIn = el('input', { value: s.embedding_model, list: 'embedding-options', spellcheck: 'false' });
   const budgetIn = el('input', { type: 'number', min: '0', step: '0.5', value: s.default_budget_usd });
   const showBudgetIn = el('input', { type: 'checkbox', checked: s.show_budget });
+  const slideNotesIn = el('input', { type: 'checkbox', checked: s.slide_notes });
   const tokensIn = el('input', { type: 'number', min: '256', max: '32000', step: '256', value: s.max_output_tokens });
   const promptIn = el('textarea', { class: 'prompt' });
   promptIn.value = s.system_prompt;
@@ -399,7 +402,7 @@ TAB_RENDERERS.settings = async function renderSettings() {
     try {
       const r = await call('/api/admin/settings', { method: 'PUT', body: {
         course_name: courseIn.value, id_label: idLabelIn.value, model: modelIn.value, reasoning_effort: effortIn.value,
-        embedding_model: embedIn.value, default_budget_usd: parseFloat(budgetIn.value), show_budget: showBudgetIn.checked,
+        embedding_model: embedIn.value, default_budget_usd: parseFloat(budgetIn.value), show_budget: showBudgetIn.checked, slide_notes: slideNotesIn.checked,
         max_output_tokens: parseInt(tokensIn.value, 10), system_prompt: promptIn.value,
       } });
       $('#course-title').textContent = r.course_name;
@@ -423,6 +426,7 @@ TAB_RENDERERS.settings = async function renderSettings() {
       el('label', {}, 'Default budget (USD, for students without their own)', budgetIn),
       el('label', {}, 'Maximum answer length (tokens)', tokensIn)),
     el('label', { class: 'checkbox' }, showBudgetIn, ' Show students their remaining budget (when off, budgets still apply but students never see amounts)'),
+    el('label', { class: 'checkbox' }, slideNotesIn, ' Write AI study notes for every lecture slide (once per slide, using the chat model, which must accept images; well under $0.001 per slide)'),
     el('label', {}, 'System prompt (the AI TA\'s persona and rules; {course_name} is replaced with the course name)', promptIn),
     el('div', { class: 'form-row' },
       el('button', { type: 'button', class: 'ghost', onclick: () => {

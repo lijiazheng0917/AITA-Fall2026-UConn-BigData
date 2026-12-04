@@ -224,3 +224,102 @@ function renderAnswer(body, text, sources) {
   const list = renderSources(sources || [], used);
   if (list) body.after(list);
 }
+
+/* ---------------------------------------------------------- chat helpers (student page) */
+
+/** POST /api/chat and stream the answer: onMeta(sources, conversationId), onDelta(text), onDone(doneEvent). */
+async function streamChat(payload, { onMeta = () => {}, onDelta = () => {}, onDone = () => {} } = {}) {
+  const resp = await fetch('/api/chat', {
+    method: 'POST', credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) {
+    let data = null;
+    try { data = await resp.json(); } catch { /* not JSON */ }
+    const err = new Error(errorMessage(data, resp.status));
+    err.status = resp.status;
+    throw err;
+  }
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return false;            // stream ended without a "done" event
+    buffer += decoder.decode(value, { stream: true });
+    let cut;
+    while ((cut = buffer.indexOf('\n\n')) >= 0) {
+      const block = buffer.slice(0, cut);
+      buffer = buffer.slice(cut + 2);
+      for (const line of block.split('\n')) {
+        if (!line.startsWith('data: ')) continue;
+        const ev = JSON.parse(line.slice(6));
+        if (ev.type === 'meta') onMeta(ev.sources || [], ev.conversation_id);
+        else if (ev.type === 'delta') onDelta(ev.text);
+        else if (ev.type === 'done') { onDone(ev); return true; }
+      }
+    }
+  }
+}
+
+function addUserMessage(container, text) {
+  const node = el('div', { class: 'msg user' }, el('div', { class: 'bubble' }, text));
+  container.append(node);
+  return node;
+}
+
+/** Adds an assistant bubble showing a typing indicator; returns the body element to render into. */
+function addAssistantMessage(container) {
+  const body = el('div', { class: 'md' }, el('div', { class: 'typing' }, el('span'), el('span'), el('span')));
+  container.append(el('div', { class: 'msg assistant' }, el('div', { class: 'bubble' }, body)));
+  return body;
+}
+
+function finishAssistant(body, text, sources, status, error) {
+  if (text) renderAnswer(body, text, sources);
+  else body.replaceChildren();
+  const bubble = body.parentElement;
+  if (status === 'truncated') bubble.append(el('div', { class: 'note muted' }, '(The answer hit the length limit and was cut off.)'));
+  if (error) bubble.append(el('div', { class: 'note error' }, error));
+  else if (status === 'error' && !text) bubble.append(el('div', { class: 'note error' }, 'This answer failed.'));
+}
+
+/** Stream one question into `container`; returns { ok, conversationId, quota }. */
+async function askInto(container, payload, { scroller = null, onSettled = () => {} } = {}) {
+  addUserMessage(container, payload.message);
+  const body = addAssistantMessage(container);
+  const nearBottom = () => !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
+  const toBottom = () => { if (scroller) scroller.scrollTop = scroller.scrollHeight; };
+  toBottom();
+  let answer = '';
+  let sources = [];
+  let conversationId = payload.conversation_id || null;
+  let quota = null;
+  let pending = false;
+  try {
+    const finished = await streamChat(payload, {
+      onMeta: (s, id) => { sources = s; conversationId = conversationId || id; },
+      onDelta: (text) => {
+        answer += text;
+        if (pending) return;
+        pending = true;
+        requestAnimationFrame(() => {
+          pending = false;
+          const stick = nearBottom();
+          body.innerHTML = renderMarkdown(answer);
+          if (stick) toBottom();
+        });
+      },
+      onDone: (ev) => { quota = ev.quota; finishAssistant(body, answer, sources, ev.status, ev.error); },
+    });
+    if (!finished) finishAssistant(body, answer, sources, 'error', 'The connection dropped. Reload the page to see the full answer.');
+    return { ok: finished, conversationId, quota };
+  } catch (err) {
+    finishAssistant(body, answer, sources, 'error', err.status ? err.message : 'Network error. Please try again.');
+    return { ok: false, conversationId, quota, status: err.status };
+  } finally {
+    if (nearBottom()) toBottom();
+    onSettled();
+  }
+}

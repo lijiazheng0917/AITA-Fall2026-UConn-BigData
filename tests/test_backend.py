@@ -277,9 +277,11 @@ def test_student_login_chat_and_history(client):
     assert events[-1]["type"] == "done"
     assert len(client.get("/api/conversations").json()) == 1
 
-    assert client.get("/api/notebooks").json() == [{"name": "lecture02.ipynb"}]
+    assert client.get("/api/notebooks").json() == [
+        {"name": "lecture02.ipynb", "title": "Lecture 2: Data cleaning", "folder": "", "unsupported": []}]
     nb = client.get("/api/notebooks/lecture02.ipynb").json()
     assert [c["type"] for c in nb["cells"]] == ["markdown", "code"]
+    assert nb["cells"][1]["outputs"] == [{"kind": "text", "data": "done\n"}]
     assert client.get("/api/notebooks/..%2Fapp.db").status_code == 404
 
     client.post("/api/logout")

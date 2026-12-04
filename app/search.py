@@ -1,4 +1,8 @@
-"""Retrieval over course-material chunks: BM25 keyword search fused with optional embeddings."""
+"""Retrieval over course-material chunks: BM25 keyword search fused with optional embeddings.
+
+Rebuilding the index also renders lecture PDFs to slide images and (optionally) has the model write
+study notes for every slide; those notes are folded into each page's chunk so diagrams become searchable.
+"""
 from __future__ import annotations
 
 import asyncio
@@ -15,9 +19,9 @@ from typing import Any
 
 import numpy as np
 
-from . import config, llm
+from . import config, llm, slides
 from . import settings as settings_mod
-from .ingest import Chunk, extract_file
+from .ingest import Chunk, extract_file, extract_pdf, pdf_page_texts
 
 log = logging.getLogger("aita.search")
 
@@ -95,7 +99,10 @@ class Index:
         self.embeddings = embeddings if usable else None
         self.embedding_model = embedding_model if usable else None
 
-    async def search(self, query: str, k: int) -> list[Hit]:
+    def page_hits(self, source: str, page: int) -> list[Hit]:
+        return [Hit(c.source, c.location, c.text, 1.0) for c in self.chunks if c.source == source and c.page == page]
+
+    async def search(self, query: str, k: int, exclude: set[tuple[str, str]] = frozenset()) -> list[Hit]:
         if not self.chunks or not query.strip():
             return []
         rankings: list[list[int]] = []
@@ -113,7 +120,8 @@ class Index:
         fused: dict[int, float] = defaultdict(float)
         for ranking in rankings:   # reciprocal rank fusion
             for rank, idx in enumerate(ranking):
-                fused[idx] += 1.0 / (60 + rank)
+                if (self.chunks[idx].source, self.chunks[idx].location) not in exclude:
+                    fused[idx] += 1.0 / (60 + rank)
         best = sorted(fused, key=fused.__getitem__, reverse=True)[:k]
         return [Hit(self.chunks[i].source, self.chunks[i].location, self.chunks[i].text, fused[i]) for i in best]
 
@@ -122,14 +130,36 @@ def _now() -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())
 
 
-def material_files() -> list[Path]:
-    if not config.MATERIALS_DIR.is_dir():
+def natural_key(text: str) -> list:
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", text)]
+
+
+def material_files() -> list[tuple[str, Path]]:
+    """(relative POSIX path, absolute path) for every course material, in natural order."""
+    base = config.MATERIALS_DIR
+    if not base.is_dir():
         return []
-    return sorted(
-        (p for p in config.MATERIALS_DIR.iterdir()
-         if p.is_file() and p.suffix.lower() in config.ALLOWED_MATERIAL_SUFFIXES),
-        key=lambda p: p.name.lower(),
-    )
+    out = []
+    for p in base.rglob("*"):
+        rel = p.relative_to(base)
+        if not p.is_file() or p.suffix.lower() not in config.ALLOWED_MATERIAL_SUFFIXES:
+            continue
+        if any(part.startswith(".") or part == "__MACOSX" for part in rel.parts):
+            continue
+        out.append((rel.as_posix(), p))
+    return sorted(out, key=lambda item: natural_key(item[0]))
+
+
+def deck_title(rel: str) -> str:
+    stem = Path(rel).stem
+    return re.sub(r"[-_]+", " ", stem).strip() or stem
+
+
+async def _image_capable(model: str) -> bool:
+    info = await llm.get_model_info(model)
+    if info is None:
+        return True   # unknown: try, and let failures surface as warnings
+    return "image" in ((info.get("architecture") or {}).get("input_modalities") or [])
 
 
 class IndexManager:
@@ -193,7 +223,7 @@ class IndexManager:
             return True
         built = self._chunks_path.stat().st_mtime
         indexed = {f["name"] for f in self.meta.get("files", [])}
-        return any(p.stat().st_mtime > built for p in files) or indexed != {p.name for p in files}
+        return any(p.stat().st_mtime > built for _, p in files) or indexed != {rel for rel, _ in files}
 
     # ---- rebuilding
     @property
@@ -218,19 +248,54 @@ class IndexManager:
             if not self._pending:
                 return
 
+    async def _process_pdf(self, rel: str, path: Path, s: settings_mod.Settings, warnings: list[str]):
+        digest = await asyncio.to_thread(slides.file_hash, path)
+        self.status["message"] = f"Rendering slides: {rel}…"
+        try:
+            pages = await asyncio.to_thread(slides.render_deck, path, digest)
+        except Exception as exc:
+            log.warning("could not render %s: %s", rel, exc)
+            warnings.append(f"{rel}: couldn't render the slides ({exc}).")
+            return await asyncio.to_thread(extract_pdf, path, rel), None
+        notes: dict[int, str] = {}
+        if s.slide_notes and config.OPENROUTER_API_KEY and await _image_capable(s.model):
+            texts = await asyncio.to_thread(pdf_page_texts, path)
+
+            def progress(done: int, total: int) -> None:
+                self.status["message"] = f"Writing slide notes: {rel} ({done}/{total})…"
+
+            notes, errors = await slides.write_notes(
+                digest, deck_title(rel), s.course_name, pages, texts, s.model, progress)
+            if errors:
+                warnings.append(f"{rel}: notes failed for {len(errors)} slide(s) (e.g. {errors[0][:120]}). "
+                                "Rebuild the index to retry.")
+        elif s.slide_notes and config.OPENROUTER_API_KEY:
+            warnings.append(f"The model {s.model} can't read images, so no slide notes were written.")
+        else:
+            notes = {int(k): v for k, v in slides.load_notes(digest)["pages"].items()}
+        result = await asyncio.to_thread(extract_pdf, path, rel, notes)
+        deck = {"path": rel, "hash": digest, "pages": pages, "notes": len(notes),
+                "title": deck_title(rel), "folder": str(Path(rel).parent) if "/" in rel else ""}
+        return result, deck
+
     async def _rebuild_once(self) -> None:
         started = _now()
         self.status = {"state": "building", "message": "Reading course materials…", "started_at": started}
         try:
-            results = []
-            for path in material_files():
-                self.status["message"] = f"Reading {path.name}…"
-                results.append(await asyncio.to_thread(extract_file, path))
+            s = settings_mod.load()
+            results, decks, warnings = [], [], []
+            for rel, path in material_files():
+                if path.suffix.lower() == ".pdf":
+                    result, deck = await self._process_pdf(rel, path, s, warnings)
+                    if deck:
+                        decks.append(deck)
+                else:
+                    self.status["message"] = f"Reading {rel}…"
+                    result = await asyncio.to_thread(extract_file, path, rel)
+                results.append(result)
             chunks = [c for r in results for c in r.chunks]
-            warnings: list[str] = []
             embeddings = None
             embedding_model = None
-            s = settings_mod.load()
             if chunks and s.embedding_model and config.OPENROUTER_API_KEY:
                 self.status["message"] = f"Computing embeddings for {len(chunks)} excerpts…"
                 try:
@@ -246,10 +311,13 @@ class IndexManager:
                     warnings.append(f"Semantic search is off ({exc}); using keyword search only.")
             elif chunks and not config.OPENROUTER_API_KEY:
                 warnings.append("No API key is configured yet; using keyword search only.")
+            notes_cost = sum(slides.load_notes(d["hash"]).get("cost_usd", 0.0) for d in decks)
             meta = {
                 "built_at": _now(),
                 "embedding_model": embedding_model,
                 "files": [{"name": r.name, "chunks": len(r.chunks), "warning": r.warning} for r in results],
+                "decks": decks,
+                "notes_cost_usd": notes_cost,
                 "warnings": warnings,
             }
             await asyncio.to_thread(self._save, chunks, embeddings, meta)
@@ -261,8 +329,11 @@ class IndexManager:
             self.status = {"state": "error", "message": f"Indexing failed: {exc}", "started_at": started}
 
     # ---- queries
-    async def search(self, query: str, k: int) -> list[Hit]:
-        return await self.index.search(query, k)
+    async def search(self, query: str, k: int, exclude: set[tuple[str, str]] = frozenset()) -> list[Hit]:
+        return await self.index.search(query, k, exclude)
+
+    def deck(self, digest: str) -> dict[str, Any] | None:
+        return next((d for d in self.meta.get("decks", []) if d["hash"] == digest), None)
 
     def public_status(self) -> dict[str, Any]:
         return {
@@ -273,6 +344,8 @@ class IndexManager:
             "embedding_model": self.index.embedding_model,
             "built_at": self.meta.get("built_at"),
             "files": self.meta.get("files", []),
+            "decks": self.meta.get("decks", []),
+            "notes_cost_usd": self.meta.get("notes_cost_usd", 0.0),
             "warnings": self.meta.get("warnings", []),
         }
 

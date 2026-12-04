@@ -54,6 +54,9 @@ def main() -> int:
     (work / "lecture02.ipynb").write_text(json.dumps(NOTEBOOK, ensure_ascii=False), encoding="utf-8")
     (work / "lecture01.pdf").write_bytes(make_pdf(["Linear regression minimizes squared error"]))
     (work / "data.csv").write_text("a,b\n1,2\n3,4\n", encoding="utf-8")
+    (work / "torch_demo.ipynb").write_text(json.dumps({"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": [
+        {"cell_type": "code", "metadata": {}, "execution_count": 1, "source": ["import torch\n", "torch.ones(2)"],
+         "outputs": [{"output_type": "execute_result", "execution_count": 1, "metadata": {}, "data": {"text/plain": ["tensor([1., 1.])"]}}]}]}), encoding="utf-8")
 
     server = start_server(work / "data")
     problems: list[str] = []
@@ -84,10 +87,11 @@ def main() -> int:
             shot("03-admin-students")
 
             page.click("#admin-tabs button[data-tab=materials]")
-            page.set_input_files("input[type=file]", [str(work / n) for n in ("syllabus.md", "lecture02.ipynb", "lecture01.pdf")])
+            page.set_input_files("input[type=file]", [str(work / n) for n in ("syllabus.md", "lecture02.ipynb", "lecture01.pdf", "torch_demo.ipynb")])
             page.click("button:has-text('Upload')")
             expect(page.locator("text=Index ready")).to_be_visible(timeout=15000)
-            expect(page.locator("table.data tbody tr")).to_have_count(3)
+            expect(page.locator("table.data tbody tr")).to_have_count(4)
+            expect(page.locator("table.data")).to_contain_text("1 slide, 0 with AI notes")
             shot("04-admin-materials")
 
             page.click("#admin-tabs button[data-tab=settings]")
@@ -131,6 +135,18 @@ def main() -> int:
             page.click("#feedback-form button[type=submit]")
             expect(page.locator("#toast")).to_contain_text("Thanks")
 
+            # ---- Lectures: slides page by page, ask about the current slide
+            page.click(".tabs button[data-view=lectures]")
+            expect(page.locator(".deck-item.active")).to_contain_text("lecture01")
+            expect(page.locator("#slide-pos")).to_have_text("1 / 1")
+            page.wait_for_function("document.querySelector('#slide-img').naturalWidth > 0")
+            expect(page.locator("#slide-notes")).to_contain_text("No AI notes")
+            page.fill("#slide-chat-input", "What is this slide about?")
+            page.click("#slide-ask-btn")
+            expect(page.locator("#slide-chat .msg.assistant .md").last).to_contain_text("Demo mode", timeout=15000)
+            expect(page.locator("#slide-chat .slide-tag")).to_have_text("About slide 1")
+            shot("06b-lectures")
+
             # ---- Python practice
             page.click(".tabs button[data-view=practice]")
             expect(page.locator("#py-status")).to_have_text("Python is ready", timeout=120000)
@@ -166,11 +182,25 @@ def main() -> int:
             assert "1 / 0" in value and "ZeroDivisionError" in value, value
 
             page.click(".tabs button[data-view=practice]")
+            page.click("#py-add")
+            page.keyboard.type("%matplotlib inline\n%timeit sum(range(50))\nfrom IPython.display import HTML\ndisplay(pd.DataFrame({'z': [7]}))\nHTML('<b>bold</b>')")
+            page.keyboard.press("Shift+Enter")
+            magic_cell = page.locator(".cell").nth(4)
+            expect(magic_cell.locator(".out-text").first).to_contain_text("per loop", timeout=60000)
+            expect(magic_cell.locator(".out-html table")).to_be_visible()
+            expect(magic_cell.locator(".out-html b")).to_have_text("bold")
             page.on("dialog", lambda d: d.accept())
             page.select_option("#py-notebooks", "lecture02.ipynb")
             expect(page.locator(".md-cell")).to_contain_text("Data cleaning", timeout=10000)
             expect(page.locator(".cell .CodeMirror").first).to_contain_text("pd.read_csv")
+            expect(page.locator(".saved-output")).to_contain_text("done")
+            expect(page.locator("#py-banner")).to_be_hidden()
             shot("08-practice-notebook")
+            page.select_option("#py-notebooks", "torch_demo.ipynb")
+            expect(page.locator("#py-banner")).to_contain_text("PyTorch")
+            expect(page.locator(".saved-output")).to_contain_text("tensor([1., 1.])")
+            page.locator(".cell button:has-text('Run')").first.click()
+            expect(page.locator(".cell .out-error").first).to_contain_text("PyTorch isn't available in the browser", timeout=60000)
 
             # ---- admin sees the conversation and feedback
             page.click("#logout-btn")
@@ -180,8 +210,8 @@ def main() -> int:
             page.click("#staff-form button[type=submit]")
             page.wait_for_url(BASE + "/admin")
             page.click("#admin-tabs button[data-tab=conversations]")
-            expect(page.locator("table.data tbody tr")).to_have_count(2)
-            page.locator("table.data tbody tr", has_text="Jane Doe").click()
+            expect(page.locator("table.data tbody tr")).to_have_count(3)   # staff test, student chat, slide question
+            page.locator("table.data tbody tr", has_text="Which week").click()
             expect(page.locator(".log-msg.user")).to_contain_text("Which week is the midterm")
             shot("09-admin-conversation")
             page.click("#admin-tabs button[data-tab=feedback]")

@@ -118,6 +118,31 @@ async def stream_chat(
                 yield event
 
 
+async def complete(
+    model: str,
+    messages: list[dict[str, Any]],
+    max_tokens: int,
+    reasoning_effort: str | None = None,
+) -> tuple[str, dict[str, Any] | None]:
+    """A non-streaming chat completion. Returns (text, usage)."""
+    payload: dict[str, Any] = {"model": model, "messages": messages, "max_tokens": max_tokens}
+    if reasoning_effort:
+        payload["reasoning"] = {"effort": reasoning_effort}
+    timeout = httpx.Timeout(connect=15.0, read=180.0, write=60.0, pool=60.0)
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        resp = await client.post(f"{config.OPENROUTER_BASE_URL}/chat/completions", json=payload, headers=_headers())
+    if resp.status_code != 200:
+        raise LLMError(_error_message(resp.content), resp.status_code)
+    body = resp.json()
+    if isinstance(body, dict) and body.get("error"):
+        raise LLMError(_error_text(body["error"]))
+    choice = (body.get("choices") or [{}])[0]
+    content = (choice.get("message") or {}).get("content") or ""
+    if isinstance(content, list):   # some providers return content parts
+        content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
+    return str(content), body.get("usage")
+
+
 def _decode_embedding(value: Any) -> list[float]:
     if isinstance(value, str):  # base64-encoded little-endian float32
         raw = base64.b64decode(value)

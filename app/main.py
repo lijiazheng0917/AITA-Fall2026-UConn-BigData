@@ -2,12 +2,17 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import mimetypes
 import os
 import re
+import secrets
+import shutil
 import sqlite3
+import sys
+import zipfile
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass
 from datetime import timedelta
@@ -19,9 +24,9 @@ from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import config, db, llm, prompts, roster, security
+from . import config, db, llm, prompts, roster, security, slides
 from . import settings as settings_mod
-from .ingest import notebook_cells
+from .ingest import notebook_cells, notebook_title
 from .search import index_manager, material_files
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -161,9 +166,19 @@ def me_payload(actor: Actor) -> dict[str, Any]:
 def _material_path(name: str) -> Path:
     base = config.MATERIALS_DIR.resolve()
     target = (base / name).resolve()
-    if target.parent != base or not target.is_file():
+    if not target.is_relative_to(base) or target == base or not target.is_file():
         raise HTTPException(404, "File not found.")
     return target
+
+
+def safe_relpath(name: str | None) -> str:
+    """'Week-01/intro.pdf' -> a sanitized relative POSIX path ('' if nothing usable)."""
+    parts = []
+    for part in re.split(r"[\\/]+", name or ""):
+        part = re.sub(r'[:*?"<>|\x00-\x1f]', "_", part).strip().lstrip(".")
+        if part and part != "__MACOSX":
+            parts.append(part[:150])
+    return "/".join(parts[-4:])
 
 
 def safe_filename(name: str | None) -> str:
@@ -328,9 +343,15 @@ async def get_conversation(conv_id: int, request: Request):
         return {"id": conv["id"], "title": conv["title"], "messages": _messages_payload(conn, conv_id)}
 
 
+class Focus(BaseModel):
+    source: str = Field(min_length=1, max_length=500)
+    page: int = Field(ge=1, le=100000)
+
+
 class ChatIn(BaseModel):
     conversation_id: int | None = None
     message: str = Field(min_length=1, max_length=config.MAX_QUESTION_CHARS)
+    focus: Focus | None = None          # "ask about this slide": the page the student is viewing
 
 
 ACTIVE: set[str] = set()                   # actors with an answer in progress
@@ -471,10 +492,13 @@ async def chat(body: ChatIn, request: Request):
                     "AND content != '' ORDER BY id DESC LIMIT ?", (conv_id, config.HISTORY_MESSAGES),
                 ).fetchall()[::-1]
             else:
+                title = question
+                if body.focus:
+                    title = f"{Path(body.focus.source).stem} p.{body.focus.page}: {question}"
                 conv_id = conn.execute(
                     "INSERT INTO conversations(student_id, is_staff, title) VALUES (?, ?, ?)",
                     (actor.student["id"] if actor.student is not None else None,
-                     1 if actor.kind == "staff" else 0, _title(question)),
+                     1 if actor.kind == "staff" else 0, _title(title)),
                 ).lastrowid
                 history = []
             conn.execute(
@@ -486,11 +510,17 @@ async def chat(body: ChatIn, request: Request):
         query = question
         if len(question) < 40 and previous_questions:
             query = previous_questions[-1][-500:] + "\n" + question   # short follow-up: keep the topic
-        hits = await index_manager.search(query, config.RETRIEVAL_TOP_K)
+        focus_hits = index_manager.index.page_hits(body.focus.source, body.focus.page)[:2] if body.focus else []
+        exclude = {(h.source, h.location) for h in focus_hits}
+        hits = focus_hits + await index_manager.search(query, config.RETRIEVAL_TOP_K - len(focus_hits), exclude)
+        asked = question
+        if body.focus:
+            where_note = ", shown as excerpt [1]" if focus_hits else ""
+            asked = f"(The student is looking at page {body.focus.page} of {body.focus.source}{where_note}.)\n{question}"
         messages = [{"role": "system", "content": prompts.system_prompt(s.system_prompt, s.course_name)}]
         for h in history:
             messages.append({"role": h["role"], "content": h["content"][: config.HISTORY_MESSAGE_CHARS]})
-        messages.append({"role": "user", "content": prompts.user_turn(prompts.format_context(hits), question)})
+        messages.append({"role": "user", "content": prompts.user_turn(prompts.format_context(hits), asked)})
         sources = [
             {"n": i, "source": h.source, "location": h.location, "snippet": h.text[:800]}
             for i, h in enumerate(hits, start=1)
@@ -533,13 +563,115 @@ async def submit_feedback(body: FeedbackIn, request: Request):
     return {"ok": True}
 
 
+FRIENDLY_PACKAGES = {"torch": "PyTorch", "torchvision": "PyTorch", "torchaudio": "PyTorch",
+                     "tensorflow": "TensorFlow", "keras": "Keras", "jax": "JAX", "pyspark": "PySpark"}
+
+
+@functools.lru_cache(maxsize=1)
+def _browser_imports() -> frozenset[str]:
+    """Modules importable in the practice area: the bundled Pyodide packages, the stdlib, and our IPython shim."""
+    names = set(sys.stdlib_module_names) | {"IPython", "pyodide", "js", "micropip"}
+    for lock in PYODIDE_DIR.glob("*/pyodide-lock.json"):
+        try:
+            for pkg in json.loads(lock.read_text(encoding="utf-8"))["packages"].values():
+                names.update(pkg.get("imports") or [])
+        except Exception:
+            pass
+    return frozenset(names)
+
+
+def _code_imports(nb: dict[str, Any]) -> set[str]:
+    found: set[str] = set()
+    for cell in notebook_cells(nb):
+        if cell.get("cell_type") != "code":
+            continue
+        source = cell.get("source", "")
+        source = "".join(source) if isinstance(source, list) else str(source)
+        for m in re.finditer(r"^\s*(?:from\s+([\w.]+)\s+import|import\s+([\w., ]+))", source, re.M):
+            for mod in (m.group(1) or m.group(2)).split(","):
+                mod = mod.strip().split(" as ")[0].split(".")[0]
+                if mod:
+                    found.add(mod)
+    return found
+
+
+def _unsupported(nb: dict[str, Any]) -> list[str]:
+    available = _browser_imports()
+    if len(available) < 100:      # Pyodide not installed (e.g. in tests): don't guess
+        available = available | {"numpy", "pandas", "matplotlib", "scipy", "sklearn", "seaborn", "sympy", "statsmodels"}
+    missing = sorted(_code_imports(nb) - available)
+    return sorted({FRIENDLY_PACKAGES.get(m, m) for m in missing})
+
+
+def _folder(rel: str) -> str:
+    return rel.rsplit("/", 1)[0] if "/" in rel else ""
+
+
+def _display_outputs(cell: dict[str, Any]) -> list[dict[str, Any]]:
+    """A notebook cell's saved outputs, in the shape the practice area renders."""
+    def join(v: Any) -> str:
+        return "".join(v) if isinstance(v, list) else str(v or "")
+    outs: list[dict[str, Any]] = []
+    for o in cell.get("outputs") or []:
+        kind = o.get("output_type")
+        if kind == "stream":
+            outs.append({"kind": "stderr" if o.get("name") == "stderr" else "text", "data": join(o.get("text"))[:20000]})
+        elif kind in ("execute_result", "display_data"):
+            d = o.get("data") or {}
+            if "image/png" in d:
+                outs.append({"kind": "png", "data": join(d["image/png"]).replace("\n", "")})
+            elif "image/jpeg" in d:
+                outs.append({"kind": "jpeg", "data": join(d["image/jpeg"]).replace("\n", "")})
+            elif "text/html" in d:
+                outs.append({"kind": "html", "data": join(d["text/html"])[:200000]})
+            elif "text/plain" in d:
+                outs.append({"kind": "text", "data": join(d["text/plain"])[:20000]})
+        elif kind == "error":
+            outs.append({"kind": "error", "data": f"{o.get('ename', 'Error')}: {o.get('evalue', '')}"})
+    return outs
+
+
 @app.get("/api/notebooks")
 async def list_notebooks(request: Request):
     current_actor(request)
-    return [{"name": p.name} for p in material_files() if p.suffix.lower() == ".ipynb"]
+    out = []
+    for rel, path in material_files():
+        if path.suffix.lower() != ".ipynb":
+            continue
+        try:
+            nb = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        out.append({"name": rel, "title": notebook_title(nb, Path(rel).stem), "folder": _folder(rel),
+                    "unsupported": _unsupported(nb)})
+    return out
 
 
-@app.get("/api/notebooks/{name}")
+@app.get("/api/lectures")
+async def list_lectures(request: Request):
+    current_actor(request)
+    return [{k: d[k] for k in ("path", "title", "folder", "pages", "hash", "notes")}
+            for d in index_manager.meta.get("decks", [])]
+
+
+@app.get("/api/slides/{digest}/{page:int}.jpg")
+async def slide_image(digest: str, page: int, request: Request):
+    current_actor(request)
+    path = slides.deck_dir(digest) / f"{page}.jpg"
+    if not slides.valid_digest(digest) or not path.is_file():
+        raise HTTPException(404, "Slide not found.")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=604800, immutable"})
+
+
+@app.get("/api/slides/{digest}/notes")
+async def slide_notes(digest: str, request: Request):
+    current_actor(request)
+    if not slides.valid_digest(digest) or not index_manager.deck(digest):
+        raise HTTPException(404, "Lecture not found.")
+    return {"pages": slides.load_notes(digest)["pages"]}
+
+
+@app.get("/api/notebooks/{name:path}")
 async def get_notebook(name: str, request: Request):
     current_actor(request)
     path = _material_path(name)
@@ -556,8 +688,12 @@ async def get_notebook(name: str, request: Request):
             continue
         source = cell.get("source", "")
         source = "".join(source) if isinstance(source, list) else str(source)
-        cells.append({"type": kind, "source": source})
-    return {"name": path.name, "cells": cells}
+        item: dict[str, Any] = {"type": kind, "source": source}
+        if kind == "code":
+            item["outputs"] = _display_outputs(cell)
+        cells.append(item)
+    rel = path.relative_to(config.MATERIALS_DIR.resolve()).as_posix()
+    return {"name": rel, "title": notebook_title(nb, path.stem), "cells": cells, "unsupported": _unsupported(nb)}
 
 
 # ======================================================================= admin: overview & students
@@ -598,6 +734,7 @@ async def admin_overview(request: Request):
         "model": s.model,
         "default_budget_usd": s.default_budget_usd,
         "openrouter_key": key,
+        "notes_cost_usd": index_manager.meta.get("notes_cost_usd", 0.0),
         "index": index_manager.public_status(),
     }
 
@@ -802,13 +939,69 @@ async def admin_materials(request: Request):
     require_staff(request)
     status = index_manager.public_status()
     indexed = {f["name"]: f for f in status.get("files", [])}
+    decks = {d["path"]: d for d in status.get("decks", [])}
     files = []
-    for p in material_files():
-        info = indexed.get(p.name, {})
+    for rel, p in material_files():
+        info = indexed.get(rel, {})
+        deck = decks.get(rel, {})
         st = p.stat()
-        files.append({"name": p.name, "size": st.st_size, "modified": st.st_mtime,
-                      "chunks": info.get("chunks"), "warning": info.get("warning")})
+        files.append({"name": rel, "size": st.st_size, "modified": st.st_mtime,
+                      "chunks": info.get("chunks"), "warning": info.get("warning"),
+                      "pages": deck.get("pages"), "notes": deck.get("notes")})
     return {"files": files, "index": status}
+
+
+async def _receive(upload: UploadFile, dest: Path, limit: int) -> bool:
+    """Stream an upload to dest (via a temp file). False if it exceeds `limit` bytes."""
+    tmp = dest.with_name(dest.name + ".uploading")
+    size = 0
+    with tmp.open("wb") as out:
+        while chunk := await upload.read(1 << 20):
+            size += len(chunk)
+            if size > limit:
+                out.close()
+                tmp.unlink(missing_ok=True)
+                return False
+            out.write(chunk)
+    os.replace(tmp, dest)
+    return True
+
+
+def _extract_zip(path: Path) -> tuple[list[str], list[str]]:
+    """Unpack course materials from a zip, keeping folders. Other file types are skipped."""
+    base = config.MATERIALS_DIR.resolve()
+    saved, rejected, skipped, total = [], [], 0, 0
+    try:
+        zf = zipfile.ZipFile(path)
+    except zipfile.BadZipFile:
+        return [], ["The zip file is damaged or not a zip."]
+    with zf:
+        for info in zf.infolist():
+            if info.is_dir() or "__MACOSX" in info.filename or Path(info.filename).name.startswith("."):
+                continue
+            rel = safe_relpath(info.filename)
+            if not rel or Path(rel).suffix.lower() not in config.ALLOWED_MATERIAL_SUFFIXES:
+                skipped += 1
+                continue
+            if info.file_size > config.MAX_UPLOAD_BYTES:
+                rejected.append(f"{rel}: larger than 100 MB")
+                continue
+            total += info.file_size
+            if total > config.MAX_ZIP_TOTAL_BYTES:
+                rejected.append("The zip holds more than 500 MB of materials; the rest was skipped.")
+                break
+            dest = (base / rel).resolve()
+            if not dest.is_relative_to(base):
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmp = dest.with_name(dest.name + ".uploading")
+            with zf.open(info) as src, tmp.open("wb") as out:
+                shutil.copyfileobj(src, out, 1 << 20)
+            os.replace(tmp, dest)
+            saved.append(rel)
+    if skipped:
+        rejected.append(f"Skipped {skipped} file(s) in the zip that aren't PDF, ipynb, md or txt.")
+    return saved, rejected
 
 
 @app.post("/api/admin/materials")
@@ -818,35 +1011,41 @@ async def admin_upload_materials(request: Request, files: list[UploadFile] = Fil
     saved, rejected = [], []
     for upload in files:
         name = safe_filename(upload.filename)
-        if not name or Path(name).suffix.lower() not in config.ALLOWED_MATERIAL_SUFFIXES:
-            rejected.append(f"{upload.filename}: only PDF, ipynb, md and txt files are supported")
+        suffix = Path(name).suffix.lower()
+        if suffix == ".zip":
+            tmp = config.DATA_DIR / f"upload-{secrets.token_hex(8)}.zip"
+            if not await _receive(upload, tmp, config.MAX_ZIP_TOTAL_BYTES):
+                rejected.append(f"{upload.filename}: larger than 500 MB")
+                continue
+            try:
+                got, problems = await asyncio.to_thread(_extract_zip, tmp)
+            finally:
+                tmp.unlink(missing_ok=True)
+            saved += got
+            rejected += problems
             continue
-        dest = config.MATERIALS_DIR / name
-        tmp = dest.with_name(dest.name + ".uploading")
-        size = 0
-        too_big = False
-        with tmp.open("wb") as out:
-            while chunk := await upload.read(1 << 20):
-                size += len(chunk)
-                if size > config.MAX_UPLOAD_BYTES:
-                    too_big = True
-                    break
-                out.write(chunk)
-        if too_big:
-            tmp.unlink(missing_ok=True)
+        if not name or suffix not in config.ALLOWED_MATERIAL_SUFFIXES:
+            rejected.append(f"{upload.filename}: only PDF, ipynb, md, txt and zip files are supported")
+            continue
+        if not await _receive(upload, config.MATERIALS_DIR / name, config.MAX_UPLOAD_BYTES):
             rejected.append(f"{upload.filename}: larger than 100 MB")
             continue
-        os.replace(tmp, dest)
         saved.append(name)
     if saved:
         index_manager.request_rebuild()
     return {"saved": saved, "rejected": rejected}
 
 
-@app.delete("/api/admin/materials/{name}")
+@app.delete("/api/admin/materials/{name:path}")
 async def admin_delete_material(name: str, request: Request):
     require_staff(request)
-    _material_path(name).unlink()
+    path = _material_path(name)
+    path.unlink()
+    base = config.MATERIALS_DIR.resolve()
+    parent = path.parent
+    while parent != base and parent.is_relative_to(base) and not any(parent.iterdir()):
+        parent.rmdir()          # tidy up folders left empty
+        parent = parent.parent
     index_manager.request_rebuild()
     return {"ok": True}
 
@@ -868,6 +1067,7 @@ class SettingsIn(BaseModel):
     embedding_model: str | None = Field(default=None, max_length=200)
     default_budget_usd: float | None = Field(default=None, ge=0, le=10000)
     show_budget: bool | None = None
+    slide_notes: bool | None = None
     max_output_tokens: int | None = Field(default=None, ge=256, le=32000)
     system_prompt: str | None = Field(default=None, max_length=20000)
 
@@ -909,7 +1109,7 @@ async def admin_put_settings(body: SettingsIn, request: Request):
         except Exception:
             pass
     after = settings_mod.load()
-    if after.embedding_model != before.embedding_model:
+    if after.embedding_model != before.embedding_model or (after.slide_notes and not before.slide_notes):
         index_manager.request_rebuild()
     return {**_settings_payload(), "warnings": warnings}
 

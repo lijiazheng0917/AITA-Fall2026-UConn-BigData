@@ -227,3 +227,49 @@ input[type=file] { width: auto; max-width: 100%; border-style: dashed; }
 ul.warn { padding: 10px 14px 10px 32px; }
 .out-html table { display: table; }
 .out-html { overflow-x: auto; }
+
+/* ---------- lectures: slides page by page */
+.lectures { flex: 1; display: grid; grid-template-columns: 230px minmax(0, 1fr) 380px; min-height: 0; }
+.deck-list { border-right: 1px solid var(--border); background: #fbfcfe; padding: 10px; overflow-y: auto; }
+.deck-group { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; margin: 12px 6px 4px; }
+.deck-group:first-child { margin-top: 2px; }
+.deck-item { display: block; width: 100%; text-align: left; border: none; background: transparent; padding: 7px 10px; border-radius: 8px; color: var(--text); white-space: normal; }
+.deck-item:hover { background: #eef1f7; }
+.deck-item.active { background: var(--primary-soft); color: var(--primary-dark); }
+.deck-item .meta { display: block; font-size: 12px; color: var(--muted); }
+.slide-main { display: flex; flex-direction: column; gap: 10px; padding: 12px 16px; min-width: 0; min-height: 0; }
+.slide-toolbar { display: flex; align-items: center; gap: 10px; }
+.slide-pos { font-variant-numeric: tabular-nums; min-width: 64px; text-align: center; }
+.slide-stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: #fff; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.slide-stage img { max-width: 100%; max-height: 100%; object-fit: contain; transition: opacity .15s; }
+.slide-stage img.loading { opacity: .35; }
+.slide-hint { text-align: center; }
+.slide-side { border-left: 1px solid var(--border); background: #fff; display: flex; flex-direction: column; min-height: 0; }
+.slide-side h3 { margin: 0 0 8px; font-size: 14px; color: var(--muted); font-weight: 600; }
+.side-notes { flex: 1 1 55%; overflow-y: auto; padding: 12px 14px; border-bottom: 1px solid var(--border); min-height: 0; }
+.slide-notes { font-size: 14px; }
+.side-chat { flex: 1 1 45%; display: flex; flex-direction: column; padding: 12px 14px; min-height: 0; }
+.slide-chat { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; margin-bottom: 8px; min-height: 60px; }
+.slide-chat .msg.user .bubble { max-width: 92%; }
+.slide-chat .bubble { font-size: 14px; }
+.slide-tag { align-self: center; font-size: 11px; color: var(--muted); background: #f1f3f7; border-radius: 99px; padding: 1px 8px; }
+.slide-chat-form { display: flex; gap: 8px; align-items: flex-end; }
+.slide-chat-form textarea { resize: none; }
+
+/* ---------- practice: notebook extras */
+.py-banner { background: var(--warn-soft); border: 1px solid var(--warn-border); border-radius: 8px; padding: 10px 14px; font-size: 14px; }
+.saved-output { opacity: .9; }
+.saved-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+
+@media (max-width: 1150px) {
+  .lectures { grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .slide-side { grid-column: 1 / -1; border-left: none; border-top: 1px solid var(--border); max-height: 45vh; flex-direction: row; }
+  .side-notes { border-bottom: none; border-right: 1px solid var(--border); }
+}
+@media (max-width: 760px) {
+  .lectures { display: flex; flex-direction: column; overflow-y: auto; }
+  .deck-list { max-height: 28vh; border-right: none; border-bottom: 1px solid var(--border); }
+  .slide-stage { min-height: 220px; flex: none; }
+  .slide-side { max-height: none; flex-direction: column; }
+  .side-notes { border-right: none; border-bottom: 1px solid var(--border); }
+}

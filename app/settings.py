@@ -16,6 +16,7 @@ DEFAULTS: dict[str, str] = {
     "embedding_model": "qwen/qwen3-embedding-8b",
     "default_budget_usd": "2",
     "show_budget": "0",                 # show students their remaining budget
+    "slide_notes": "1",                 # have the model write study notes for each lecture slide
     "max_output_tokens": "2500",
     "system_prompt": DEFAULT_SYSTEM_PROMPT,
 }
@@ -30,6 +31,7 @@ class Settings:
     embedding_model: str
     default_budget_usd: float
     show_budget: bool
+    slide_notes: bool
     max_output_tokens: int
     system_prompt: str
 
@@ -63,6 +65,7 @@ def load() -> Settings:
         embedding_model=raw["embedding_model"].strip(),
         default_budget_usd=max(0.0, _to_float(raw["default_budget_usd"], 2.0)),
         show_budget=raw["show_budget"].strip().lower() in ("1", "true", "yes", "on"),
+        slide_notes=raw["slide_notes"].strip().lower() in ("1", "true", "yes", "on"),
         max_output_tokens=min(32000, max(256, _to_int(raw["max_output_tokens"], 2500))),
         system_prompt=raw["system_prompt"].strip() or DEFAULT_SYSTEM_PROMPT,
     )

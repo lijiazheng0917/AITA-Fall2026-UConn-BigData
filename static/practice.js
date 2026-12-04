@@ -78,19 +78,13 @@ const Practice = (() => {
       cell.statusEl.textContent = msg.text;
     } else if (msg.type === 'stream') {
       appendStream(cell, msg.name, msg.text);
+    } else if (msg.type === 'display') {
+      appendOutput(cell, richNode(msg.kind, msg.data));
     } else if (msg.type === 'result') {
       pending.delete(msg.id);
       execCount += 1;
       cell.gutter.textContent = `[${execCount}]`;
-      if (msg.value) {
-        if (msg.value.kind === 'html') {
-          const box = el('div', { class: 'out-html md' });
-          box.innerHTML = DOMPurify.sanitize(msg.value.data);
-          appendOutput(cell, box);
-        } else {
-          appendOutput(cell, el('pre', { class: 'out-text' }, msg.value.data));
-        }
-      }
+      if (msg.value) appendOutput(cell, richNode(msg.value.kind, msg.value.data));
       for (const png of msg.figures || []) {
         appendOutput(cell, el('img', { class: 'out-img', alt: 'figure', src: `data:image/png;base64,${png}` }));
       }
@@ -107,6 +101,25 @@ const Practice = (() => {
 
   function appendOutput(cell, node) {
     cell.outputs.append(node);
+  }
+
+  /** A rich output node: kind is text | stderr | error | html | markdown | png | jpeg. */
+  function richNode(kind, data) {
+    if (kind === 'html') {
+      const box = el('div', { class: 'out-html md' });
+      box.innerHTML = DOMPurify.sanitize(data);
+      return box;
+    }
+    if (kind === 'markdown') {
+      const box = el('div', { class: 'md' });
+      box.innerHTML = renderMarkdown(data);
+      return box;
+    }
+    if (kind === 'png' || kind === 'jpeg') {
+      return el('img', { class: 'out-img', alt: 'figure', src: `data:image/${kind};base64,${data}` });
+    }
+    if (kind === 'error') return el('pre', { class: 'out-error' }, data);
+    return el('pre', { class: kind === 'stderr' ? 'out-text out-stderr' : 'out-text' }, data);
   }
 
   function appendStream(cell, name, text) {
@@ -194,7 +207,7 @@ const Practice = (() => {
     window.askTutor(text);
   }
 
-  function makeCodeCell(source) {
+  function makeCodeCell(source, savedOutputs = []) {
     const cell = { id: nextCellId++, type: 'code', lastError: '' };
     cell.gutter = el('div', { class: 'cell-gutter' }, '[ ]');
     const editorHost = el('div');
@@ -227,6 +240,11 @@ const Practice = (() => {
     });
     cell.cm.on('change', scheduleSave);
     cell.cm.on('focus', () => selectCell(cell));
+    if (savedOutputs.length) {
+      const saved = el('div', { class: 'saved-output' }, el('div', { class: 'saved-label' }, 'Output saved in the course notebook (run the cell to get your own)'));
+      for (const o of savedOutputs) saved.append(richNode(o.kind, o.data));
+      cell.outputs.append(saved);
+    }
     return cell;
   }
 
@@ -242,8 +260,8 @@ const Practice = (() => {
     return cell;
   }
 
-  function addCell(type, source, after = null) {
-    const cell = type === 'markdown' ? makeMarkdownCell(source) : makeCodeCell(source);
+  function addCell(type, source, after = null, savedOutputs = []) {
+    const cell = type === 'markdown' ? makeMarkdownCell(source) : makeCodeCell(source, savedOutputs);
     if (after && cells.includes(after)) {
       cells.splice(cells.indexOf(after) + 1, 0, cell);
       after.node.after(cell.node);
@@ -270,7 +288,7 @@ const Practice = (() => {
     cells = [];
     selected = null;
     $('#cells').replaceChildren();
-    for (const c of list) addCell(c.type === 'markdown' ? 'markdown' : 'code', c.source || '');
+    for (const c of list) addCell(c.type === 'markdown' ? 'markdown' : 'code', c.source || '', null, c.outputs || []);
     if (!cells.length) addCell('code', '');
   }
 
@@ -333,9 +351,32 @@ const Practice = (() => {
     const select = $('#py-notebooks');
     try {
       const items = await api('/api/notebooks');
-      for (const nb of items) select.append(el('option', { value: nb.name }, nb.name));
+      let group = null;
+      let folder;
+      for (const nb of items) {
+        if (nb.folder !== folder) {
+          folder = nb.folder;
+          group = el('optgroup', { label: folder ? folder.replace(/[-_]+/g, ' ') : 'Notebooks' });
+          select.append(group);
+        }
+        const stem = nb.name.split('/').pop().replace(/\.ipynb$/i, '');
+        const label = (nb.title && nb.title !== stem ? `${nb.title} (${stem})` : stem)
+          + (nb.unsupported.length ? ` — needs ${nb.unsupported.join(', ')}` : '');
+        group.append(el('option', { value: nb.name }, label));
+      }
       if (!items.length) select.append(el('option', { value: '', disabled: true }, '(no course notebooks yet)'));
     } catch { /* not fatal */ }
+  }
+
+  function showBanner(unsupported) {
+    const banner = $('#py-banner');
+    if (!unsupported || !unsupported.length) {
+      banner.classList.add('hidden');
+      return;
+    }
+    banner.textContent = `This notebook uses ${unsupported.join(', ')}, which can't run in the browser. `
+      + 'You can read the code and the saved outputs here, or click "Download .ipynb" and run it in Google Colab or on your own computer.';
+    banner.classList.remove('hidden');
   }
 
   async function openNotebook(name) {
@@ -345,7 +386,10 @@ const Practice = (() => {
     try {
       const nb = await api(`/api/notebooks/${encodeURIComponent(name)}`);
       setCells(nb.cells);
-      toast(`Opened ${name}. Run the cells one by one.`);
+      showBanner(nb.unsupported);
+      window.scrollTo(0, 0);
+      $('#practice-view').scrollTop = 0;
+      toast(`Opened ${nb.title || name}. Run the cells one by one (Shift + Enter).`);
     } catch (err) {
       toast(err.message, true);
     }
@@ -360,7 +404,7 @@ const Practice = (() => {
     $('#py-add').addEventListener('click', () => addCell('code', '', selected).cm.focus());
     $('#py-restart').addEventListener('click', restart);
     $('#py-clear').addEventListener('click', () => {
-      if (confirm('Delete all cells in the practice area?')) setCells([{ type: 'code', source: '' }]);
+      if (confirm('Delete all cells in the practice area?')) { setCells([{ type: 'code', source: '' }]); showBanner([]); }
     });
     $('#py-download').addEventListener('click', downloadNotebook);
     $('#py-upload').addEventListener('click', () => $('#py-upload-input').click());

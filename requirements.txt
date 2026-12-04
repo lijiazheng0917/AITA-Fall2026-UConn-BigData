@@ -5,3 +5,5 @@ pypdf==7.2.0
 openpyxl==3.1.5
 python-multipart==0.0.34
 numpy==2.5.5
+pypdfium2==5.15.2
+pillow==13.0.0

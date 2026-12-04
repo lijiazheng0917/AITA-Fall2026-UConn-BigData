@@ -44,6 +44,7 @@
       <div class="brand"><span id="course-title"></span> <span class="muted">· AI TA</span></div>
       <nav class="tabs">
         <button type="button" data-view="chat" class="active">Ask</button>
+        <button type="button" data-view="lectures">Lectures</button>
         <button type="button" data-view="practice">Python practice</button>
       </nav>
       <div class="spacer"></div>
@@ -74,6 +75,36 @@
       </main>
     </div>
 
+    <!-- lectures: slides page by page -->
+    <div id="lectures-view" class="lectures hidden">
+      <aside id="deck-list" class="deck-list"></aside>
+      <main class="slide-main">
+        <div class="slide-toolbar">
+          <button type="button" id="slide-prev">← Previous</button>
+          <span id="slide-pos" class="slide-pos"></span>
+          <button type="button" id="slide-next">Next →</button>
+          <span class="spacer"></span>
+          <span id="deck-title" class="muted small"></span>
+        </div>
+        <div class="slide-stage"><img id="slide-img" alt=""></div>
+        <div class="muted small slide-hint">Tip: use the ← and → keys to turn pages.</div>
+      </main>
+      <aside class="slide-side">
+        <section class="side-notes">
+          <h3>AI notes on this slide</h3>
+          <div id="slide-notes" class="md slide-notes"></div>
+        </section>
+        <section class="side-chat">
+          <h3>Ask about this slide</h3>
+          <div id="slide-chat" class="slide-chat"></div>
+          <form id="slide-chat-form" class="slide-chat-form">
+            <textarea id="slide-chat-input" rows="2" maxlength="6000" placeholder="e.g. Why does max pooling keep the largest value?"></textarea>
+            <button type="submit" id="slide-ask-btn" class="primary">Ask</button>
+          </form>
+        </section>
+      </aside>
+    </div>
+
     <!-- Python practice -->
     <div id="practice-view" class="practice hidden">
       <div class="practice-inner">
@@ -89,6 +120,7 @@
           <span class="kernel-status"><span class="dot" id="py-dot"></span><span id="py-status">Python not started</span></span>
         </div>
         <div class="practice-tip">Code runs right in your browser. numpy, pandas, matplotlib, seaborn, scipy, scikit-learn, sympy, statsmodels and networkx are available; the first import of a library takes a moment to download. Press Shift + Enter to run the current cell.</div>
+        <div id="py-banner" class="py-banner hidden"></div>
         <div id="cells"></div>
       </div>
     </div>
@@ -119,6 +151,7 @@
   <script src="/static/vendor/codemirror/comment.js"></script>
   <script src="/static/common.js?v=2"></script>
   <script src="/static/practice.js?v=2"></script>
-  <script src="/static/app.js?v=2"></script>
+  <script src="/static/lectures.js?v=3"></script>
+  <script src="/static/app.js?v=3"></script>
 </body>
 </html>
