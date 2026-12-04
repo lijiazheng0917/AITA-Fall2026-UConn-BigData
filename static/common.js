@@ -324,6 +324,31 @@ async function askInto(container, payload, { scroller = null, onSettled = () => 
   }
 }
 
+/** Drag `handle` to resize something: `onMove(event)` applies the size while dragging, `onDone()` runs when
+    the drag ends (to save it), and double-clicking calls `onReset()` then `onDone()`. axis: 'col' | 'row'. */
+function dragHandle(handle, axis, onMove, onDone, onReset) {
+  handle.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    handle.setPointerCapture(ev.pointerId);
+    handle.classList.add('dragging');
+    document.body.classList.add(`resizing-${axis}`);
+    const move = (e) => onMove(e);
+    const stop = () => {
+      handle.classList.remove('dragging');
+      document.body.classList.remove(`resizing-${axis}`);
+      handle.removeEventListener('pointermove', move);
+      handle.removeEventListener('pointerup', stop);
+      handle.removeEventListener('pointercancel', stop);
+      onDone();
+    };
+    handle.addEventListener('pointermove', move);
+    handle.addEventListener('pointerup', stop);
+    handle.addEventListener('pointercancel', stop);
+  });
+  handle.addEventListener('dblclick', () => { onReset(); onDone(); });
+}
+
 /* ---------------------------------------------------------- notebooks, read-only */
 
 /** One notebook output: kind is text | stderr | error | html | markdown | png | jpeg. */

@@ -159,7 +159,7 @@ function switchView(view) {
   history.replaceState(null, '', view === 'chat' ? location.pathname : `#${view}`);
   if (view === 'practice' && !state.practiceStarted) {
     state.practiceStarted = true;
-    Practice.start({ storageKey: `aita-practice-${userKey()}` });
+    Practice.start({ storageKey: `aita-practice-${userKey()}`, onQuota: applyQuota });
   }
   if (view === 'lectures' && !state.lecturesStarted) {
     state.lecturesStarted = true;
@@ -195,17 +195,6 @@ window.openAssignment = function openAssignment(id) {
 window.openInPractice = function openInPractice(notebook) {
   switchView('practice');
   Practice.openNotebookData(notebook);
-};
-
-/** Called from the practice area: put code + output into the chat box. */
-window.askTutor = function askTutor(text) {
-  switchView('chat');
-  const input = $('#chat-input');
-  input.value = text;
-  autosize(input);
-  input.focus();
-  input.setSelectionRange(input.value.length, input.value.length);
-  toast('Your code and output are in the message box. Add your question and send.');
 };
 
 // ------------------------------------------------------------------ conversations

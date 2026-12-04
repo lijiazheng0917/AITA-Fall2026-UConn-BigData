@@ -166,8 +166,10 @@ def main() -> int:
             page.click(".tabs button[data-view=practice]")
             expect(page.locator("#py-status")).to_have_text("Python is ready", timeout=120000)
             first = page.locator(".cell").first
-            first.locator("button:has-text('Run')").click()
+            first.locator(".cell-run").click()
             expect(first.locator(".out-text")).to_contain_text("array([ 0,  1,  4,  9, 16])", timeout=60000)
+            expect(first.locator(".cell-state.ok")).to_contain_text("s")                # ✓ and how long it took
+            expect(first.locator(".cell-count")).to_have_text("[1]")
 
             page.click("#py-add")
             page.keyboard.type("import matplotlib.pyplot as plt\nplt.plot([1, 2, 3], [1, 4, 9])\nplt.title('demo')\nprint('plotted')")
@@ -191,12 +193,21 @@ def main() -> int:
             expect(err_cell.locator(".out-error")).to_contain_text("cell")
             shot("07-practice")
 
-            err_cell.locator("button:has-text('Ask the AI TA')").click()
-            expect(page.locator("#chat-view")).to_be_visible()
-            value = page.input_value("#chat-input")
-            assert "1 / 0" in value and "ZeroDivisionError" in value, value
+            # The AI assistant beside the notebook: asking about the error sends the cell's code and output.
+            err_cell.locator("button:has-text('Ask the AI TA about this error')").click()
+            expect(page.locator("#code-ai")).to_be_visible()
+            expect(page.locator("#ai-context")).to_contain_text("cell 4")
+            expect(page.locator("#ai-input")).to_have_value("Why does this cell fail, and how do I fix it?")
+            page.click("#ai-ask")
+            ai_answer = page.locator("#ai-chat .msg.assistant .md").last
+            expect(ai_answer).to_contain_text("Demo mode", timeout=15000)
+            expect(ai_answer).to_contain_text("Your notebook: Untitled, cell 4")
+            expect(page.locator("#ai-chat .slide-tag")).to_have_text("About cell 4")
+            shot("07b-practice-ask-ai")
+            page.click("#ai-new-chat")
+            expect(page.locator("#ai-chat .msg")).to_have_count(0)
 
-            page.click(".tabs button[data-view=practice]")
+            err_cell.locator(".cell-main").click()
             page.click("#py-add")
             page.keyboard.type("%matplotlib inline\n%timeit sum(range(50))\nfrom IPython.display import HTML\ndisplay(pd.DataFrame({'z': [7]}))\nHTML('<b>bold</b>')")
             page.keyboard.press("Shift+Enter")
@@ -219,7 +230,7 @@ def main() -> int:
             nb_list.locator(".deck-item", has_text="torch_demo").click()
             expect(page.locator("#py-banner")).to_contain_text("PyTorch")
             expect(page.locator(".saved-output")).to_contain_text("tensor([1., 1.])")
-            page.locator(".cell button:has-text('Run')").first.click()
+            page.locator(".cell .cell-run").first.click()
             expect(page.locator(".cell .out-error").first).to_contain_text("PyTorch isn't available in the browser", timeout=60000)
 
             # ---- her own notebooks: new, renamed, saved; a course notebook she edits keeps her edits
@@ -230,6 +241,16 @@ def main() -> int:
             expect(nb_list.locator(".deck-item.active")).to_contain_text("Loops")
             page.locator(".cell .CodeMirror").first.click()
             page.keyboard.type("total = sum(range(10))")
+            # A text cell: written in Markdown, shown rendered; then moved above the code.
+            page.click("#py-add-md")
+            expect(page.locator(".md-edit")).to_be_visible()
+            page.keyboard.type("## My notes")
+            page.keyboard.press("Shift+Enter")
+            expect(page.locator(".md-body h2")).to_have_text("My notes")
+            md_cell = page.locator(".md-cell-wrap")
+            md_cell.click()
+            md_cell.locator("button[title='Move cell up']").click()
+            expect(page.locator(".cell").first.locator(".md-body h2")).to_have_text("My notes")
             expect(page.locator("#nb-save")).to_have_text("Saved", timeout=10000)
             nb_list.locator(".deck-item", has_text="Data cleaning").click()
             expect(page.locator(".md-cell")).to_contain_text("Data cleaning", timeout=10000)
@@ -247,6 +268,7 @@ def main() -> int:
             expect(nb_list.locator(".deck-item", has_text="Data cleaning")).not_to_contain_text("edited")
             nb_list.locator(".deck-item", has_text="Loops").click()
             expect(page.locator(".cell .CodeMirror").first).to_contain_text("total = sum(range(10))")
+            expect(page.locator(".cell").first.locator(".md-body h2")).to_have_text("My notes")   # order and text kept
             page.click("#nb-delete")
             expect(nb_list.locator(".deck-item", has_text="Loops")).to_have_count(0)
 
@@ -258,7 +280,7 @@ def main() -> int:
             page.click("#staff-form button[type=submit]")
             page.wait_for_url(BASE + "/admin")
             page.click("#admin-tabs button[data-tab=conversations]")
-            expect(page.locator("table.data tbody tr")).to_have_count(3)   # staff test, student chat, slide question
+            expect(page.locator("table.data tbody tr")).to_have_count(4)   # staff test, student chat, slide and code questions
             page.locator("table.data tbody tr", has_text="Which week").click()
             expect(page.locator(".log-msg.user")).to_contain_text("Which week is the midterm")
             shot("09-admin-conversation")

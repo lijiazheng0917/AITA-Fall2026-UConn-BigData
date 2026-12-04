@@ -30,6 +30,31 @@ const Practice = (() => {
   let startup = null;
   let explicitOpen = false;         // something asked to open a notebook while the list was still loading
 
+  // The AI assistant on the right: one conversation per notebook (or until "New chat").
+  let aiConversation = null;
+  let aiBusy = false;
+  let aiEpoch = 0;
+  let onQuota = () => {};
+
+  // Small line icons (static markup), in the style of VS Code's notebook toolbar.
+  const ICONS = {
+    run: '<svg viewBox="0 0 16 16"><path d="M5 3.3v9.4L12.4 8z" fill="currentColor"/></svg>',
+    stop: '<svg viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.2" fill="currentColor"/></svg>',
+    ask: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2.5 3.5h11v7.2H7.6L4.8 13v-2.3H2.5z"/><path d="M5.3 6.4h5.4M5.3 8.3h3.4" stroke-linecap="round"/></svg>',
+    up: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 12.5v-9M4.5 7 8 3.5 11.5 7"/></svg>',
+    down: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3.5v9M4.5 9 8 12.5 11.5 9"/></svg>',
+    trash: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M2.8 4.5h10.4M6.3 4.5V3h3.4v1.5M4.3 4.5l.6 8.5h6.2l.6-8.5M6.7 7v3.8M9.3 7v3.8"/></svg>',
+    edit: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M10.6 2.7l2.7 2.7-7.8 7.8H2.8v-2.7z"/></svg>',
+    check: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>',
+    cross: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>',
+  };
+
+  function icon(name) {
+    const span = el('span', { class: 'ic' });
+    span.innerHTML = ICONS[name];
+    return span;
+  }
+
   // ---------------------------------------------------------------- worker
 
   function setStatus(text, kind = '') {
@@ -55,19 +80,25 @@ const Practice = (() => {
     if (worker) worker.terminate();
     failPending('Stopped: Python was restarted, so variables from earlier cells need to be run again.');
     execCount = 0;
-    for (const cell of cells) if (cell.type === 'code') cell.gutter.textContent = '[ ]';
+    for (const cell of cells) if (cell.type === 'code') cell.gutter.textContent = '';
     startWorker();
   }
 
   function failPending(message) {
     for (const [, p] of pending) {
-      p.cell.statusEl.textContent = 'Interrupted';
-      p.cell.gutter.textContent = '[ ]';
+      setCellState(p.cell, 'Interrupted');
+      p.cell.gutter.textContent = '';
       appendOutput(p.cell, el('pre', { class: 'out-error' }, message));
       p.resolve(false);
     }
     pending.clear();
     updateRunButtons();
+  }
+
+  /** The note at the bottom left of a code cell: "Running…", "✓ 0.4s", "✗ 1.2s". */
+  function setCellState(cell, text, kind = '') {
+    cell.statusEl.className = `cell-state ${kind}`;
+    cell.statusEl.replaceChildren(...(kind === 'ok' ? [icon('check')] : kind === 'err' ? [icon('cross')] : []), text);
   }
 
   function onMessage(msg) {
@@ -102,9 +133,14 @@ const Practice = (() => {
       for (const png of msg.figures || []) {
         appendOutput(cell, el('img', { class: 'out-img', alt: 'figure', src: `data:image/png;base64,${png}` }));
       }
-      if (msg.error) appendOutput(cell, el('pre', { class: 'out-error' }, msg.error));
+      if (msg.error) {
+        appendOutput(cell, el('pre', { class: 'out-error' }, msg.error));
+        appendOutput(cell, el('button', { type: 'button', class: 'out-ask', onclick: () => askAboutCell(cell, 'Why does this cell fail, and how do I fix it?') },
+          'Ask the AI TA about this error'));
+      }
       cell.lastError = msg.error || '';
-      cell.statusEl.textContent = msg.error ? 'Error' : 'Done';
+      const secs = `${((performance.now() - (cell.startedAt || performance.now())) / 1000).toFixed(1)}s`;
+      setCellState(cell, secs, msg.error ? 'err' : 'ok');
       if (!pending.size) setStatus('Python is ready', 'ready');
       updateRunButtons();
       p.resolve(!msg.error);
@@ -115,6 +151,7 @@ const Practice = (() => {
 
   function appendOutput(cell, node) {
     cell.outputs.append(node);
+    cell.node.classList.add('has-output');
   }
 
   function richNode(kind, data) {
@@ -134,6 +171,7 @@ const Practice = (() => {
   function clearOutputs(cell) {
     cell.outputs.replaceChildren();
     cell.lastError = '';
+    cell.node.classList.remove('has-output', 'out-collapsed');
   }
 
   function outputText(cell) {
@@ -146,9 +184,16 @@ const Practice = (() => {
     for (const cell of cells) {
       if (cell.type !== 'code') continue;
       const running = [...pending.values()].some((p) => p.cell === cell);
-      cell.runBtn.textContent = running ? '■ Stop' : '▶ Run';
-      cell.runBtn.title = running ? 'Stop (restarts Python; earlier cells must be run again)' : 'Run (Shift + Enter)';
+      cell.node.classList.toggle('running', running);
+      cell.runBtn.replaceChildren(icon(running ? 'stop' : 'run'));
+      cell.runBtn.title = running ? 'Stop (restarts Python; earlier cells must be run again)' : 'Run cell (Shift + Enter)';
     }
+  }
+
+  /** The cell's run button: run it, or stop it while it runs. */
+  function toggleRun(cell) {
+    const running = [...pending.values()].some((p) => p.cell === cell);
+    if (running) restart(); else runCell(cell);
   }
 
   function runCell(cell) {
@@ -157,7 +202,8 @@ const Practice = (() => {
     const code = cell.cm.getValue();
     clearOutputs(cell);
     cell.gutter.textContent = '[*]';
-    cell.statusEl.textContent = ready ? 'Running…' : 'Waiting for Python to start…';
+    cell.startedAt = performance.now();
+    setCellState(cell, ready ? 'Running…' : 'Waiting for Python to start…');
     if (ready) setStatus('Running…', 'busy');
     const result = new Promise((resolve) => {
       const id = 'r' + (++runSeq);
@@ -196,40 +242,61 @@ const Practice = (() => {
   // ---------------------------------------------------------------- cells
 
   function selectCell(cell) {
-    if (selected) selected.node.classList.remove('selected');
+    if (selected && selected !== cell) selected.node.classList.remove('selected');
     selected = cell;
     cell.node.classList.add('selected');
+    updateAiContext();
   }
 
-  function askTutorAbout(cell) {
-    const code = cell.cm.getValue().trim();
-    let out = outputText(cell);
-    if (out.length > 1500) out = out.slice(0, 1500) + '\n… (truncated)';
-    let text = `I ran this code in the practice area:\n\`\`\`python\n${code}\n\`\`\`\n`;
-    if (out) text += `${cell.lastError ? 'It failed with' : 'Output'}:\n\`\`\`\n${out}\n\`\`\`\n`;
-    text += 'My question: ';
-    window.askTutor(text);
+  function toolButton(name, title, onclick, extra = '') {
+    return el('button', {
+      type: 'button', class: `ct-btn ${extra}`.trim(), title, 'aria-label': title,
+      onclick: (ev) => { ev.stopPropagation(); onclick(); },
+    }, icon(name));
+  }
+
+  /** The small toolbar at the top right of a cell (shown on hover or when it's selected). */
+  function cellToolbar(cell) {
+    const items = cell.type === 'code'
+      ? [toolButton('run', 'Run cell (Shift + Enter)', () => runCell(cell)),
+        toolButton('ask', 'Ask the AI about this cell', () => askAboutCell(cell))]
+      : [toolButton('edit', 'Edit text (or double-click it)', () => editMarkdown(cell))];
+    items.push(
+      toolButton('up', 'Move cell up', () => moveCell(cell, -1)),
+      toolButton('down', 'Move cell down', () => moveCell(cell, 1)),
+      toolButton('trash', 'Delete cell', () => removeCell(cell), 'danger'));
+    return el('div', { class: 'cell-toolbar' }, items);
+  }
+
+  /** Between cells: "+ Code" / "+ Markdown" appear when the pointer is there. */
+  function insertBar(cell) {
+    const add = (type) => (ev) => {
+      ev.stopPropagation();
+      const made = addCell(type, '', cell);
+      if (type === 'markdown') editMarkdown(made); else made.cm.focus();
+    };
+    return el('div', { class: 'cell-insert' },
+      el('button', { type: 'button', onclick: add('code') }, '+ Code'),
+      el('button', { type: 'button', onclick: add('markdown') }, '+ Markdown'));
   }
 
   function makeCodeCell(source, savedOutputs = []) {
     const cell = { id: nextCellId++, type: 'code', lastError: '' };
-    cell.gutter = el('div', { class: 'cell-gutter' }, '[ ]');
-    const editorHost = el('div');
-    cell.outputs = el('div', { class: 'outputs' });
-    cell.statusEl = el('span', { class: 'status' });
-    cell.runBtn = el('button', { type: 'button', class: 'small primary', onclick: () => {
-      const running = [...pending.values()].some((p) => p.cell === cell);
-      if (running) restart(); else runCell(cell);
-    } }, '▶ Run');
-    const actions = el('div', { class: 'cell-actions' },
-      cell.runBtn,
-      el('button', { type: 'button', class: 'small', onclick: () => askTutorAbout(cell), title: 'Copy the code and output into the chat' }, 'Ask the AI TA'),
-      el('button', { type: 'button', class: 'small ghost', onclick: () => addCell('code', '', cell).cm.focus() }, '+ Insert below'),
-      el('button', { type: 'button', class: 'small ghost danger', onclick: () => removeCell(cell) }, 'Delete'),
-      cell.statusEl);
-    cell.node = el('div', { class: 'cell' }, cell.gutter, el('div', { class: 'cell-box' }, editorHost, actions, cell.outputs));
+    cell.runBtn = el('button', { type: 'button', class: 'cell-run', title: 'Run cell (Shift + Enter)', onclick: () => toggleRun(cell) }, icon('run'));
+    cell.gutter = el('div', { class: 'cell-count' });
+    const host = el('div', { class: 'cm-host' });
+    cell.statusEl = el('span', { class: 'cell-state' });
+    cell.outputs = el('div', { class: 'cell-outputs' });
+    const toggle = el('button', { type: 'button', class: 'out-toggle', title: 'Show or hide the output', 'aria-label': 'Show or hide the output',
+      onclick: () => cell.node.classList.toggle('out-collapsed') }, '⋯');
+    cell.node = el('div', { class: 'cell code-cell' },
+      el('div', { class: 'cell-run-col' }, cell.runBtn, cell.gutter),
+      el('div', { class: 'cell-main' },
+        el('div', { class: 'code-box' }, host, el('div', { class: 'code-foot' }, cell.statusEl, el('span', { class: 'lang' }, 'Python'))),
+        cellToolbar(cell)),
+      toggle, cell.outputs, insertBar(cell));
     cell.node.addEventListener('mousedown', () => selectCell(cell));
-    cell.cm = CodeMirror(editorHost, {
+    cell.cm = CodeMirror(host, {
       value: source, mode: 'python', lineNumbers: true, indentUnit: 4, tabSize: 4,
       viewportMargin: Infinity, matchBrackets: true, autoCloseBrackets: true,
       extraKeys: {
@@ -242,26 +309,62 @@ const Practice = (() => {
         'Ctrl-/': 'toggleComment',
       },
     });
-    cell.cm.on('change', scheduleSave);
+    cell.cm.on('change', () => { scheduleSave(); if (cell === selected) updateAiContext(); });
     cell.cm.on('focus', () => selectCell(cell));
     if (savedOutputs.length) {
       const saved = el('div', { class: 'saved-output' }, el('div', { class: 'saved-label' }, 'Output saved in the course notebook (run the cell to get your own)'));
       for (const o of savedOutputs) saved.append(richNode(o.kind, o.data));
       cell.outputs.append(saved);
+      cell.node.classList.add('has-output');
     }
     return cell;
   }
 
+  function renderMarkdownCell(cell) {
+    if (cell.source.trim()) {
+      cell.body.innerHTML = renderMarkdown(cell.source);
+      enhanceCode(cell.body);
+    } else {
+      cell.body.replaceChildren(el('p', { class: 'placeholder' }, 'Empty text cell: double-click to write.'));
+    }
+  }
+
   function makeMarkdownCell(source) {
     const cell = { id: nextCellId++, type: 'markdown', source };
-    const body = el('div', { class: 'md md-cell' });
-    body.innerHTML = renderMarkdown(source);
-    const actions = el('div', { class: 'cell-actions' },
-      el('span', { class: 'status' }, 'Text'),
-      el('button', { type: 'button', class: 'small ghost danger', onclick: () => removeCell(cell) }, 'Delete'));
-    cell.node = el('div', { class: 'cell' }, el('div', { class: 'cell-gutter' }), el('div', { class: 'cell-box' }, body, actions));
+    cell.body = el('div', { class: 'md md-cell md-body' });
+    renderMarkdownCell(cell);
+    cell.body.addEventListener('dblclick', () => editMarkdown(cell));
+    cell.main = el('div', { class: 'cell-main' }, cell.body, cellToolbar(cell));
+    cell.node = el('div', { class: 'cell md-cell-wrap' }, el('div', { class: 'cell-run-col' }), cell.main, insertBar(cell));
     cell.node.addEventListener('mousedown', () => selectCell(cell));
     return cell;
+  }
+
+  /** Text cells: double-click (or the pencil) to edit the Markdown; Shift + Enter or clicking away shows it again. */
+  function editMarkdown(cell) {
+    if (cell.type !== 'markdown' || cell.cm) return;
+    selectCell(cell);
+    const host = el('div', { class: 'cm-host' });
+    cell.editBox = el('div', { class: 'code-box md-edit' }, host,
+      el('div', { class: 'code-foot' }, el('span', { class: 'cell-state' }, 'Shift + Enter to finish'), el('span', { class: 'lang' }, 'Markdown')));
+    cell.body.replaceWith(cell.editBox);
+    cell.cm = CodeMirror(host, {
+      value: cell.source, lineNumbers: true, lineWrapping: true, viewportMargin: Infinity,
+      extraKeys: { 'Shift-Enter': () => finishMarkdown(cell), Esc: () => finishMarkdown(cell) },
+    });
+    cell.cm.on('change', () => { cell.source = cell.cm.getValue(); scheduleSave(); });
+    cell.cm.on('blur', () => setTimeout(() => finishMarkdown(cell), 0));
+    cell.cm.focus();
+    cell.cm.setCursor(cell.cm.lineCount(), 0);
+  }
+
+  function finishMarkdown(cell) {
+    if (!cell.cm) return;
+    cell.source = cell.cm.getValue();
+    cell.cm = null;
+    cell.editBox.replaceWith(cell.body);
+    cell.editBox = null;
+    renderMarkdownCell(cell);
   }
 
   function addCell(type, source, after = null, savedOutputs = []) {
@@ -279,12 +382,28 @@ const Practice = (() => {
     return cell;
   }
 
+  function moveCell(cell, step) {
+    const idx = cells.indexOf(cell);
+    const to = idx + step;
+    if (idx < 0 || to < 0 || to >= cells.length) return;
+    const other = cells[to];
+    cells.splice(idx, 1);
+    cells.splice(to, 0, cell);
+    if (step < 0) other.node.before(cell.node); else other.node.after(cell.node);
+    if (cell.cm) cell.cm.refresh();
+    selectCell(cell);
+    scheduleSave();
+  }
+
   function removeCell(cell) {
     const idx = cells.indexOf(cell);
     if (idx < 0) return;
+    if (cell.type === 'markdown') finishMarkdown(cell);
     cells.splice(idx, 1);
     cell.node.remove();
+    if (selected === cell) selected = null;
     if (!cells.length) addCell('code', '');
+    else selectCell(cells[Math.min(idx, cells.length - 1)]);
     scheduleSave();
   }
 
@@ -423,10 +542,13 @@ const Practice = (() => {
 
   /** Put a notebook on the page. `d`: { id, title, source, dataFiles, unsupported }. */
   function showDoc(d, list) {
+    const another = !doc || doc !== d;
     doc = d;
     filling = true;
     try { setCells(list); } finally { filling = false; }
     dirty = false;
+    if (another) aiReset();                          // a different notebook: a fresh chat beside it
+    selectCell(cells.find((c) => c.type === 'code') || cells[0]);
     showDocControls();
     showBanner(d.unsupported || []);
     if (d.id) note('Saved');
@@ -616,16 +738,149 @@ const Practice = (() => {
     renderList();
   }
 
+  // ---------------------------------------------------------------- the AI assistant on the right
+
+  function aiReset() {
+    aiEpoch += 1;
+    aiConversation = null;
+    const box = $('#ai-chat');
+    box.replaceChildren(el('div', { class: 'muted small chat-intro' },
+      'Ask about the cell you selected: what it does, why it fails, how to fix it. '
+      + 'Your code and its output are sent with the question. Earlier chats are saved under "Ask".'));
+    if (aiBusy) {
+      box.append(el('div', { class: 'muted small chat-wait' },
+        'Your previous answer is still being written (it will be saved under "Ask"). You can ask here in a moment.'));
+    }
+  }
+
+  function selectedCodeCell() {
+    return selected && selected.type === 'code' && cells.includes(selected) ? selected : null;
+  }
+
+  /** "About cell 3: df = pd.read_csv(…)" above the question box. */
+  function updateAiContext() {
+    const box = $('#ai-context');
+    const cell = selectedCodeCell();
+    if (!cell) {
+      box.replaceChildren('About ', el('strong', {}, 'this notebook'), ' (click a code cell to ask about it)');
+      return;
+    }
+    const first = (cell.cm.getValue().split('\n').find((line) => line.trim()) || '(empty cell)').trim();
+    box.replaceChildren('About ', el('strong', {}, `cell ${cells.indexOf(cell) + 1}`), ': ', el('code', {}, first.slice(0, 80)));
+    box.title = first;
+  }
+
+  /** What goes to the AI with a question: the selected cell and its output, and the notebook's other code. */
+  function codeContext() {
+    const cell = selectedCodeCell();
+    let others = '';
+    for (const c of cells) {
+      if (c.type !== 'code' || c === cell) continue;
+      const src = c.cm.getValue().trim();
+      if (!src) continue;
+      const piece = `[cell ${cells.indexOf(c) + 1}]\n\`\`\`python\n${src}\n\`\`\`\n`;
+      if (others.length + piece.length > 15000) { others += '… (more cells not shown)\n'; break; }
+      others += piece;
+    }
+    let output = cell ? outputText(cell) : '';
+    if (output.length > 4000) output = `${output.slice(0, 1500)}\n…\n${output.slice(-2400)}`;
+    return {
+      notebook: (doc && doc.title) || 'Untitled',
+      cell: cell ? cells.indexOf(cell) + 1 : null,
+      code: cell ? cell.cm.getValue().slice(0, 19000) : '',
+      output,
+      others: others.slice(0, 19500),
+    };
+  }
+
+  async function aiAsk(text) {
+    if (aiBusy || !text.trim()) return;
+    const epoch = aiEpoch;
+    aiBusy = true;
+    $('#ai-ask').disabled = true;
+    const box = $('#ai-chat');
+    if (box.querySelector('.chat-intro')) box.replaceChildren();
+    const context = codeContext();
+    box.append(el('div', { class: 'slide-tag' }, context.cell ? `About cell ${context.cell}` : 'About the notebook'));
+    const result = await askInto(box, { message: text, conversation_id: aiConversation, code: context }, {
+      scroller: box,
+      onSettled: () => {
+        aiBusy = false;
+        $('#ai-ask').disabled = false;
+        box.querySelector('.chat-wait')?.remove();
+      },
+    });
+    if (result.status === 401) { logoutToLogin(); return; }
+    onQuota(result.quota);
+    if (epoch === aiEpoch && result.conversationId) aiConversation = result.conversationId;
+  }
+
+  function setAiOpen(open) {
+    $('#practice-view').classList.toggle('ai-closed', !open);
+    try { localStorage.setItem(`${storageKey}:ai`, open ? 'open' : 'closed'); } catch { /* storage full */ }
+  }
+
+  /** From a cell's toolbar or an error: select the cell, open the assistant, and get the question box ready. */
+  function askAboutCell(cell, question = '') {
+    selectCell(cell);
+    setAiOpen(true);
+    const input = $('#ai-input');
+    if (question) input.value = question;
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  }
+
+  function setupAssistant() {
+    let open = window.innerWidth > 1150;               // on smaller screens it opens over the notebook
+    try { const savedOpen = localStorage.getItem(`${storageKey}:ai`); if (savedOpen && window.innerWidth > 1150) open = savedOpen === 'open'; } catch { /* ignore */ }
+    setAiOpen(open);
+    $('#ai-toggle').addEventListener('click', () => setAiOpen($('#practice-view').classList.contains('ai-closed')));
+    $('#ai-new-chat').addEventListener('click', () => { aiReset(); $('#ai-input').focus(); });
+    const input = $('#ai-input');
+    input.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); $('#ai-form').requestSubmit(); }
+    });
+    $('#ai-form').addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const text = input.value.trim();
+      if (!text || aiBusy) return;
+      input.value = '';
+      aiAsk(text);
+    });
+    const view = $('#practice-view');
+    const clampWidth = (w) => Math.min(Math.max(w, 300), Math.max(300, view.clientWidth - 230 - 420));
+    try {
+      const w = Number(localStorage.getItem(`${storageKey}:aiw`));
+      if (w) view.style.setProperty('--ai-w', `${clampWidth(w)}px`);
+    } catch { /* ignore */ }
+    let width = 0;
+    dragHandle($('#ai-resizer'), 'col', (e) => {
+      width = Math.round(clampWidth(view.getBoundingClientRect().right - e.clientX));
+      view.style.setProperty('--ai-w', `${width}px`);
+    }, () => {
+      try { if (width) localStorage.setItem(`${storageKey}:aiw`, String(width)); else localStorage.removeItem(`${storageKey}:aiw`); } catch { /* ignore */ }
+    }, () => { width = 0; view.style.removeProperty('--ai-w'); });
+    aiReset();
+  }
+
   // ---------------------------------------------------------------- public
 
   function start(options = {}) {
     storageKey = options.storageKey || storageKey;
+    onQuota = options.onQuota || onQuota;
     $('#py-run-all').addEventListener('click', runAll);
     $('#py-add').addEventListener('click', () => addCell('code', '', selected).cm.focus());
+    $('#py-add-md').addEventListener('click', () => editMarkdown(addCell('markdown', '', selected)));
     $('#py-restart').addEventListener('click', restart);
     $('#py-clear').addEventListener('click', () => {
-      if (confirm('Delete all cells in this notebook?')) { setCells([{ type: 'code', source: '' }]); showBanner([]); }
+      for (const c of cells) {
+        if (c.type !== 'code') continue;
+        clearOutputs(c);
+        setCellState(c, '');
+        c.gutter.textContent = '';
+      }
     });
+    setupAssistant();
     $('#py-download').addEventListener('click', downloadNotebook);
     $('#py-upload').addEventListener('click', () => $('#py-upload-input').click());
     $('#py-upload-input').addEventListener('change', (ev) => {

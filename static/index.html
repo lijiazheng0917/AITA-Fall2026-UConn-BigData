@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
   <link rel="stylesheet" href="/static/vendor/highlight/github.min.css">
   <link rel="stylesheet" href="/static/vendor/codemirror/codemirror.css">
-  <link rel="stylesheet" href="/static/style.css?v=6">
+  <link rel="stylesheet" href="/static/style.css?v=7">
 </head>
 <body>
   <!-- ============ sign in ============ -->
@@ -136,22 +136,40 @@
             <span class="spacer"></span>
             <button type="button" id="nb-revert" class="ghost small hidden">Revert to the original</button>
             <button type="button" id="nb-delete" class="ghost small danger hidden">Delete notebook</button>
+            <button type="button" class="tb-btn tb-ai" id="ai-toggle" title="Show or hide the AI assistant">AI assistant</button>
           </div>
-          <div class="toolbar">
-            <button type="button" class="primary" id="py-run-all">▶ Run all</button>
-            <button type="button" id="py-add">+ Code cell</button>
-            <button type="button" id="py-upload">Upload data file</button>
+          <div class="nb-toolbar" role="toolbar" aria-label="Notebook">
+            <button type="button" class="tb-btn" id="py-add" title="Add a code cell below the selected cell">+ Code</button>
+            <button type="button" class="tb-btn" id="py-add-md" title="Add a text (Markdown) cell below the selected cell">+ Markdown</button>
+            <span class="tb-sep"></span>
+            <button type="button" class="tb-btn" id="py-run-all" title="Run every code cell from the top">▶ Run All</button>
+            <button type="button" class="tb-btn" id="py-restart" title="Start a fresh Python: all variables are cleared">↻ Restart</button>
+            <button type="button" class="tb-btn" id="py-clear" title="Remove all outputs (your code stays)">Clear Outputs</button>
+            <span class="tb-sep"></span>
+            <button type="button" class="tb-btn" id="py-upload" title="Upload a data file (e.g. a CSV) for your code to read">Upload data</button>
             <input type="file" id="py-upload-input" multiple class="hidden">
-            <button type="button" id="py-download">Download .ipynb</button>
-            <button type="button" id="py-clear" class="ghost">Clear</button>
-            <button type="button" id="py-restart" class="ghost">Restart Python</button>
-            <span class="kernel-status"><span class="dot" id="py-dot"></span><span id="py-status">Python not started</span></span>
+            <button type="button" class="tb-btn" id="py-download" title="Download this notebook as a .ipynb file">Download .ipynb</button>
+            <span class="spacer"></span>
+            <span class="kernel-status" title="Python 3.14 running in your browser, with numpy, pandas, matplotlib, seaborn, scipy, scikit-learn, sympy, statsmodels and networkx. The first import of a library takes a moment to download."><span class="dot" id="py-dot"></span><span id="py-status">Python not started</span></span>
           </div>
-          <div class="practice-tip">Code runs right in your browser. numpy, pandas, matplotlib, seaborn, scipy, scikit-learn, sympy, statsmodels and networkx are available; the first import of a library takes a moment to download. Press Shift + Enter to run the current cell. Your notebooks are saved automatically.</div>
+          <div class="practice-tip">Runs in your browser · Shift + Enter runs a cell · double-click text to edit it · saved automatically</div>
           <div id="py-banner" class="py-banner hidden"></div>
-          <div id="cells"></div>
+          <div id="cells" class="nb-cells"></div>
         </div>
       </main>
+      <aside id="code-ai" class="code-ai">
+        <div id="ai-resizer" class="col-resizer" role="separator" aria-orientation="vertical" title="Drag to make this panel wider or narrower (double-click to reset)"></div>
+        <div class="side-chat-head">
+          <h3>Ask about your code</h3>
+          <button type="button" id="ai-new-chat" class="ghost small">New chat</button>
+        </div>
+        <div id="ai-context" class="ai-context"></div>
+        <div id="ai-chat" class="slide-chat"></div>
+        <form id="ai-form" class="slide-chat-form">
+          <textarea id="ai-input" rows="3" maxlength="6000" aria-label="Your question about the code"></textarea>
+          <button type="submit" id="ai-ask" class="primary">Ask</button>
+        </form>
+      </aside>
     </div>
   </div>
 
@@ -178,11 +196,11 @@
   <script src="/static/vendor/codemirror/matchbrackets.js"></script>
   <script src="/static/vendor/codemirror/closebrackets.js"></script>
   <script src="/static/vendor/codemirror/comment.js"></script>
-  <script src="/static/common.js?v=2"></script>
-  <script src="/static/practice.js?v=3"></script>
-  <script src="/static/lectures.js?v=4"></script>
+  <script src="/static/common.js?v=3"></script>
+  <script src="/static/practice.js?v=4"></script>
+  <script src="/static/lectures.js?v=5"></script>
   <script src="/static/assignments.js?v=6"></script>
   <script src="/static/profile.js?v=3"></script>
-  <script src="/static/app.js?v=4"></script>
+  <script src="/static/app.js?v=5"></script>
 </body>
 </html>

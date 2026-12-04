@@ -140,28 +140,8 @@ const Lectures = (() => {
 
   // ---------------------------------------------------------------- resizing the side panel
 
-  /** Drag `handle` to resize; `onMove(event)` applies the size, `onReset()` (double-click) restores the default. */
   function draggable(handle, axis, onMove, onReset) {
-    handle.addEventListener('pointerdown', (ev) => {
-      if (ev.button !== 0) return;
-      ev.preventDefault();
-      handle.setPointerCapture(ev.pointerId);
-      handle.classList.add('dragging');
-      document.body.classList.add(`resizing-${axis}`);
-      const move = (e) => onMove(e);
-      const stop = () => {
-        handle.classList.remove('dragging');
-        document.body.classList.remove(`resizing-${axis}`);
-        handle.removeEventListener('pointermove', move);
-        handle.removeEventListener('pointerup', stop);
-        handle.removeEventListener('pointercancel', stop);
-        save();
-      };
-      handle.addEventListener('pointermove', move);
-      handle.addEventListener('pointerup', stop);
-      handle.addEventListener('pointercancel', stop);
-    });
-    handle.addEventListener('dblclick', () => { onReset(); save(); });
+    dragHandle(handle, axis, onMove, save, onReset);
   }
 
   /** Apply the saved panel width (px) and notes height (fraction), kept within what the window allows. */

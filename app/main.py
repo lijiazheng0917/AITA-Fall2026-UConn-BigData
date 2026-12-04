@@ -461,11 +461,21 @@ class AssignmentFocus(BaseModel):
     qno: int | None = None
 
 
+class CodeContext(BaseModel):
+    """Python practice: the notebook cell the student is asking about, and the rest of the notebook's code."""
+    notebook: str = Field(default="", max_length=200)
+    cell: int | None = Field(default=None, ge=1, le=100000)   # the selected cell's position in the notebook
+    code: str = Field(default="", max_length=20000)
+    output: str = Field(default="", max_length=6000)
+    others: str = Field(default="", max_length=20000)          # the notebook's other code cells
+
+
 class ChatIn(BaseModel):
     conversation_id: int | None = None
     message: str = Field(min_length=1, max_length=config.MAX_QUESTION_CHARS)
     focus: Focus | None = None                  # "ask about this slide": the page the student is viewing
     assignment: AssignmentFocus | None = None   # questions about a submission's feedback or an exam
+    code: CodeContext | None = None             # questions about code in the Python practice area
 
 
 ACTIVE: set[str] = set()                   # actors with an answer in progress
@@ -585,6 +595,35 @@ OWN_WORK_NOTE = (
     "the question, for example to connect the idea to the student's own code or to a mistake they made.)")
 
 
+CODE_NOTE = (
+    "(The student is working in the course's Python practice area: Python 3.14 running in their browser (Pyodide) "
+    "with numpy, pandas, matplotlib, seaborn, scipy, scikit-learn, sympy, statsmodels and networkx, but no PyTorch or "
+    "TensorFlow and no internet downloads. {about} Explain what the code does, why any error happens and how to fix "
+    "it, pointing to the lines involved. For graded homework, guide with hints instead of writing the solution.)")
+
+
+def _code_context(ctx: CodeContext) -> tuple[list[Hit], str, str]:
+    """Pinned excerpts for a question about code in the practice area: the selected cell, then the rest."""
+    nb = ctx.notebook.strip() or "Untitled"
+    where = f"cell {ctx.cell}" if ctx.cell else "the selected cell"
+    hits = []
+    if ctx.code.strip():
+        text = f"```python\n{ctx.code.strip()}\n```"
+        if ctx.output.strip():
+            text += f"\nOutput:\n```\n{ctx.output.strip()}\n```"
+        hits.append(Hit(f"Your notebook: {nb}", where, text, 1.0))
+    if ctx.others.strip():
+        hits.append(Hit(f"Your notebook: {nb}", "its other code cells" if hits else "its code", ctx.others.strip(), 1.0))
+    if ctx.code.strip():
+        about = "Their question is about the code in excerpt [1], the cell they selected, with its output" + (
+            "; the notebook's other code cells are excerpt [2]." if len(hits) > 1 else ".")
+        title = f"{nb} {where}"
+    else:
+        about = "Their question is about the notebook's code in excerpt [1]." if hits else ""
+        title = nb
+    return hits, CODE_NOTE.format(about=about), title
+
+
 @app.post("/api/chat")
 async def chat(body: ChatIn, request: Request):
     actor = current_actor(request)
@@ -597,6 +636,8 @@ async def chat(body: ChatIn, request: Request):
     if actor.lock_key in ACTIVE:
         raise HTTPException(429, "Your previous question is still being answered. Please wait.")
     pinned, pin_note, pin_title = _assignment_context(actor, body.assignment) if body.assignment else ([], "", "")
+    if body.code and not body.assignment:
+        pinned, pin_note, pin_title = _code_context(body.code)
     ACTIVE.add(actor.lock_key)
     try:
         where, args = _conversation_filter(actor)
@@ -633,6 +674,8 @@ async def chat(body: ChatIn, request: Request):
         query = question
         if len(question) < 40 and previous_questions:
             query = previous_questions[-1][-500:] + "\n" + question   # short follow-up: keep the topic
+        if body.code and body.code.code.strip():
+            query = f"{query}\n{body.code.code[:400]}"                # find the course material on that code
         focus_hits = index_manager.index.page_hits(body.focus.source, body.focus.page)[:2] if body.focus else []
         exclude = {(h.source, h.location) for h in focus_hits}
         own_hits = []   # the student's own homework, when it relates to the question

@@ -60,3 +60,43 @@ def test_students_keep_their_own_notebooks(client):
     with db.get_conn() as conn:
         assert conn.execute("SELECT COUNT(*) FROM practice_notebooks WHERE student_id = ?", (jane["id"],)).fetchone()[0] == 0
     assert [n["title"] for n in client.get("/api/practice/notebooks").json()] == ["Staff scratch"]
+
+
+def test_questions_about_code_send_the_selected_cell(client, monkeypatch):
+    import json
+    from app import config, llm
+    monkeypatch.setattr(config, "OPENROUTER_API_KEY", "sk-test")
+    seen = []
+
+    async def fake_stream(model, messages, max_tokens, reasoning_effort=None):
+        seen.append(messages)
+        yield llm.StreamEvent("delta", "The column is called 'price', not 'prices' [1].")
+        yield llm.StreamEvent("finish", "stop")
+
+    async def no_info(model_id):
+        return None
+
+    monkeypatch.setattr(llm, "stream_chat", fake_stream)
+    monkeypatch.setattr(llm, "get_model_info", no_info)
+    staff_login(client)
+    add_student(client, "Jane Doe", "jdoe1")
+    login_student(client, "Jane Doe", "jdoe1")
+    code = {"notebook": "Loops", "cell": 3, "code": "df['prices'].mean()", "output": "KeyError: 'prices'",
+            "others": "[cell 2]\n```python\ndf = pd.read_csv('listings.csv')\n```"}
+    r = client.post("/api/chat", json={"message": "Why the KeyError?", "code": code})
+    assert r.status_code == 200, r.text
+    events = [json.loads(line[6:]) for line in r.text.splitlines() if line.startswith("data: ")]
+    sources = events[0]["sources"]
+    assert [(s["source"], s["location"]) for s in sources[:2]] == [("Your notebook: Loops", "cell 3"),
+                                                                    ("Your notebook: Loops", "its other code cells")]
+    prompt = seen[-1][-1]["content"]
+    assert "df['prices'].mean()" in prompt and "KeyError: 'prices'" in prompt and "pd.read_csv('listings.csv')" in prompt
+    assert "the cell they selected" in prompt and "Pyodide" in prompt
+    assert client.get("/api/conversations").json()[0]["title"].startswith("Loops cell 3: Why the")
+
+    # No cell selected: the notebook's code is the context.
+    r = client.post("/api/chat", json={"message": "What does this notebook do?", "code": {"notebook": "Loops", "others": code["others"]}})
+    events = [json.loads(line[6:]) for line in r.text.splitlines() if line.startswith("data: ")]
+    assert (events[0]["sources"][0]["source"], events[0]["sources"][0]["location"]) == ("Your notebook: Loops", "its code")
+
+    assert client.post("/api/chat", json={"message": "x", "code": {"code": "x" * 30000}}).status_code == 422
