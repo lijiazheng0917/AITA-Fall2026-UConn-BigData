@@ -242,13 +242,39 @@ def extract_ipynb(path: Path, name: str | None = None) -> FileResult:
     return FileResult(name, chunks, None if chunks else "The notebook is empty")
 
 
+_ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+_PROGRESS = re.compile(r"[━─=>.\-_]{12,}|\d+/\d+ \[")
+
+
+def _clean_output(text: str) -> str:
+    """Drop terminal noise: ANSI codes, carriage-return redraws, and repeated progress-bar lines."""
+    text = _ANSI.sub("", text).replace("\b", "")
+    lines = []
+    for line in text.split("\n"):
+        line = line.rsplit("\r", 1)[-1]            # keep only the final redraw of a \r-updated line
+        if lines and _PROGRESS.search(line) and _PROGRESS.search(lines[-1]):
+            lines[-1] = line                          # consecutive progress lines: keep the latest
+        else:
+            lines.append(line)
+    return "\n".join(lines).strip()
+
+
+def _squeeze(text: str, budget: int) -> str:
+    if len(text) <= budget:
+        return text
+    head = budget // 3
+    tail = budget - head
+    return f"{text[:head]}\n… ({len(text) - budget} characters omitted) …\n{text[-tail:]}"
+
+
 def display_outputs(cell: dict[str, Any]) -> list[dict[str, Any]]:
     """A notebook cell's saved outputs, in the shape the browser renders (text/stderr/error/html/png/jpeg)."""
     outs: list[dict[str, Any]] = []
     for o in cell.get("outputs") or []:
         kind = o.get("output_type")
         if kind == "stream":
-            outs.append({"kind": "stderr" if o.get("name") == "stderr" else "text", "data": _join(o.get("text"))[:20000]})
+            outs.append({"kind": "stderr" if o.get("name") == "stderr" else "text",
+                         "data": _squeeze(_clean_output(_join(o.get("text"))), 20000)})
         elif kind in ("execute_result", "display_data"):
             d = o.get("data") or {}
             if "image/png" in d:
@@ -258,7 +284,7 @@ def display_outputs(cell: dict[str, Any]) -> list[dict[str, Any]]:
             elif "text/html" in d:
                 outs.append({"kind": "html", "data": _join(d["text/html"])[:200000]})
             elif "text/plain" in d:
-                outs.append({"kind": "text", "data": _join(d["text/plain"])[:20000]})
+                outs.append({"kind": "text", "data": _squeeze(_clean_output(_join(d["text/plain"])), 20000)})
         elif kind == "error":
             outs.append({"kind": "error", "data": f"{o.get('ename', 'Error')}: {o.get('evalue', '')}"})
     return outs
@@ -278,31 +304,40 @@ def notebook_view(nb: dict[str, Any]) -> list[dict[str, Any]]:
     return cells
 
 
-def notebook_model_text(nb: dict[str, Any], output_chars: int = 800, limit: int = 60000) -> str:
-    """A notebook as plain text for the model: markdown, code, and truncated text outputs."""
+def notebook_model_text(nb: dict[str, Any], output_chars: int = 1200, limit: int = 150000) -> str:
+    """A notebook as plain text for the model: markdown, all code, and condensed outputs.
+
+    Outputs are cleaned and trimmed per cell (keeping the start and the end, where final results usually
+    are); if the whole notebook is still too long, outputs are trimmed harder before anything else is cut.
+    """
     lang = notebook_language(nb)
-    parts: list[str] = []
-    for idx, cell in enumerate(notebook_cells(nb), start=1):
-        source = _join(cell.get("source")).strip()
-        if cell.get("cell_type") == "markdown":
-            if source:
-                parts.append(source)
-        elif cell.get("cell_type") == "code":
+    for budget in (output_chars, 400, 120):
+        parts: list[str] = []
+        for idx, cell in enumerate(notebook_cells(nb), start=1):
+            source = _join(cell.get("source")).strip()
+            if cell.get("cell_type") == "markdown":
+                if source:
+                    parts.append(source)
+                continue
+            if cell.get("cell_type") != "code":
+                continue
             piece = f"[cell {idx}]\n```{lang}\n{source}\n```"
-            outs = []
+            texts = []
             for o in display_outputs(cell):
                 if o["kind"] in ("png", "jpeg"):
-                    outs.append("[figure]")
+                    texts.append("[figure]")
                 elif o["kind"] == "html":
-                    outs.append("[HTML output, e.g. a table]")
+                    texts.append("[HTML output, e.g. a table]")
                 else:
-                    text = o["data"]
-                    outs.append(text if len(text) <= output_chars else text[:output_chars] + " … (truncated)")
-            if outs:
-                piece += "\nOutput:\n" + "\n".join(outs)
+                    texts.append(_clean_output(o["data"]))
+            out = "\n".join(t for t in texts if t)
+            if out:
+                piece += "\nOutput:\n" + _squeeze(out, budget)
             parts.append(piece)
-    text = "\n\n".join(parts)
-    return text if len(text) <= limit else text[:limit] + "\n… (notebook truncated)"
+        text = "\n\n".join(parts)
+        if len(text) <= limit:
+            return text
+    return text[:limit] + "\n… (notebook truncated)"
 
 
 # ---------------------------------------------------------------- Word documents (exams)

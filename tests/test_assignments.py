@@ -215,3 +215,36 @@ def test_exam_questions_answers_and_release(client, fake_model):
     assert [q["answer"] for q in view["questions"]] == ["**Answer:** x1 = [1]\n**Explanation:** split at index 1.", "**Answer:** 2.5"]
     status, events = chat(client, "why is x1 [1]?", assignment={"id": aid, "qno": 1})
     assert status == 200 and events[0]["sources"][0]["source"] == "Midterm — Q1"
+
+
+def test_long_outputs_never_hide_later_cells():
+    from app.ingest import notebook_model_text
+    progress = "".join(f"\r{i}/1875 [{'=' * (i % 30)}>{'.' * 30}] - loss: 0.5" for i in range(0, 1875, 3)) + "\n"
+    cells = [{"cell_type": "code", "metadata": {}, "execution_count": 1, "source": f"model.fit(epoch={k})",
+              "outputs": [{"output_type": "stream", "name": "stdout", "text": progress * 40 + f"final accuracy {k}\n"}]}
+             for k in range(40)]
+    cells.append({"cell_type": "code", "metadata": {}, "execution_count": 2, "source": "pca = PCA(0.95)", "outputs": []})
+    text = notebook_model_text({"cells": cells})
+    assert "pca = PCA(0.95)" in text and "notebook truncated" not in text
+    assert "final accuracy 39" in text            # the end of each output survives
+
+
+def test_zip_attachment_inside_a_gradebook_is_used(client):
+    staff_login(client)
+    add_student(client, "Chris", "clf1")
+    aid = client.post("/api/admin/assignments", json={"title": "HW", "kind": "homework"}).json()["id"]
+    client.post(f"/api/admin/assignments/{aid}/files", data={"role": "handout"},
+                files=[("files", ("hw3-1.ipynb", PART1, "application/json")), ("files", ("hw3-2.ipynb", PART2, "application/json"))])
+    inner = io.BytesIO()
+    with zipfile.ZipFile(inner, "w") as z:
+        z.writestr("untitled folder/hw3-1.ipynb", SUB1_NEW)
+        z.writestr("untitled folder/hw3-2.ipynb", SUB2)
+    outer = io.BytesIO()
+    with zipfile.ZipFile(outer, "w") as z:
+        z.writestr("Assignment 3_clf1_attempt_2026-11-14-19-28-53_hw3-1.ipynb", PART1)       # untouched skeleton
+        z.writestr("Assignment 3_clf1_attempt_2026-11-14-19-28-53_untitled folder(1)", inner.getvalue())
+    r = client.post(f"/api/admin/assignments/{aid}/submissions", files=[("files", ("gb.zip", outer.getvalue(), "application/zip"))])
+    assert r.json()["imported"] == 2
+    subs = client.get(f"/api/admin/assignments/{aid}/submissions").json()["submissions"]
+    first = client.get(f"/api/admin/submissions/{subs[0]['id']}").json()
+    assert "RandomForestClassifier" in json.dumps(first["cells"])                           # the real work won the tie

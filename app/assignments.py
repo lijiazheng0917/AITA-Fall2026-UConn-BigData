@@ -11,6 +11,7 @@ writes an answer with an explanation for each, which the TA reviews before relea
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import logging
 import re
@@ -27,6 +28,7 @@ from .ingest import _join, docx_blocks, notebook_cells, notebook_model_text, spl
 log = logging.getLogger("aita.assignments")
 
 MAX_NOTEBOOK_BYTES = 50 * 1024 * 1024
+MAX_NESTED_ZIP_BYTES = 30 * 1024 * 1024
 GRADEBOOK_NAME = re.compile(
     r"_(?P<user>[A-Za-z0-9.\-]+)_attempt_(?P<ts>\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2})(?:_(?P<orig>.+))?$")
 
@@ -157,7 +159,11 @@ class Candidate:
 
 
 def candidates_from_zip(path: Path) -> tuple[list[Candidate], int]:
-    """Notebooks in a gradebook zip: 'Assignment 1_<netid>_attempt_<timestamp>_<file>.ipynb'."""
+    """Notebooks in a gradebook zip: 'Assignment 1_<netid>_attempt_<timestamp>_<file>.ipynb'.
+
+    Students sometimes attach a zip (even without an extension) holding their notebooks; those are
+    unpacked and credited to the same attempt.
+    """
     found: list[Candidate] = []
     skipped = 0
     with zipfile.ZipFile(path) as zf:
@@ -165,15 +171,44 @@ def candidates_from_zip(path: Path) -> tuple[list[Candidate], int]:
             base = info.filename.rsplit("/", 1)[-1]
             if info.is_dir() or not base or base.startswith(".") or "__MACOSX" in info.filename:
                 continue
-            if not base.lower().endswith(".ipynb"):
-                if not base.lower().endswith(".txt"):
+            lower = base.lower()
+            if lower.endswith(".ipynb"):
+                if info.file_size > MAX_NOTEBOOK_BYTES:
                     skipped += 1
+                    continue
+                found.append(candidate(base, zf.read(info)))
                 continue
-            if info.file_size > MAX_NOTEBOOK_BYTES:
+            if lower.endswith(".txt"):
+                continue
+            inner = _nested_notebooks(zf, info, base)
+            if inner:
+                found += inner
+            else:
                 skipped += 1
-                continue
-            found.append(candidate(base, zf.read(info)))
     return found, skipped
+
+
+def _nested_notebooks(zf: zipfile.ZipFile, info: zipfile.ZipInfo, base: str) -> list[Candidate]:
+    if info.file_size > MAX_NESTED_ZIP_BYTES:
+        return []
+    data = zf.read(info)
+    if not zipfile.is_zipfile(io.BytesIO(data)):
+        return []
+    outer = candidate(base, b"")
+    out = []
+    with zipfile.ZipFile(io.BytesIO(data)) as inner:
+        for item in inner.infolist():
+            name = item.filename.rsplit("/", 1)[-1]
+            if (name.lower().endswith(".ipynb") and not name.startswith(".") and "__MACOSX" not in item.filename
+                    and item.file_size <= MAX_NOTEBOOK_BYTES):
+                out.append(Candidate(outer.user, outer.ts, name, inner.read(item)))
+    return out
+
+
+def _work_done(nb: dict[str, Any]) -> tuple[int, int]:
+    """(code cells with outputs, non-empty code cells): breaks ties between files of the same attempt."""
+    code = [c for c in notebook_cells(nb) if c.get("cell_type") == "code"]
+    return (sum(1 for c in code if c.get("outputs")), sum(1 for c in code if _join(c.get("source")).strip()))
 
 
 def candidate(filename: str, data: bytes, netid: str | None = None) -> Candidate:
@@ -204,7 +239,11 @@ def import_submissions(aid: int, cands: list[Candidate]) -> dict[str, Any]:
             bad.append(c.name)
             continue
         key = (sid, classify(nb, c.name, handouts))
-        if key not in latest or c.ts >= latest[key][0].ts:
+        if key not in latest:
+            latest[key] = (c, nb)
+            continue
+        prev, prev_nb = latest[key]
+        if c.ts > prev.ts or (c.ts == prev.ts and _work_done(nb) > _work_done(prev_nb)):
             latest[key] = (c, nb)
     imported = 0
     with db.transaction() as conn:
