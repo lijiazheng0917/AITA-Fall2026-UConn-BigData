@@ -447,6 +447,60 @@ def test_students_page_shows_their_homework_score_and_spending(client, fake_mode
 
     login_student(client, "Lilian Late", "llate2")                                   # didn't submit
     assert client.get("/api/profile").json()["homework"] == [
-        {"id": aid, "title": "Homework 3", "submitted": False, "submitted_at": None, "released": True, "score": None}]
+        {"id": aid, "title": "Homework 3", "kind": "homework", "submitted": False, "submitted_at": None, "released": True,
+         "score": None, "visible_to_students": True, "released_to_students": True}]
     client.post("/api/logout")
     assert client.get("/api/profile").status_code == 401
+
+
+def test_test_account_sees_hidden_work_and_exam_scores(client, fake_model):
+    aid, _ = setup_homework(client)                         # hidden, feedback not released
+    client.post(f"/api/admin/assignments/{aid}/generate")
+    wait_generated(client, aid)
+    client.post(f"/api/admin/assignments/{aid}/grades", files=[("files", ("grades.xlsx", grades_xlsx(), "application/octet-stream"))])
+    exam = client.post("/api/admin/assignments", json={"title": "Midterm", "kind": "exam"}).json()["id"]
+    client.post(f"/api/admin/assignments/{exam}/files", data={"role": "handout"},
+                files=[("files", ("midterm.docx", make_docx(["Q1: what is 1+1?", "Q2: what is 2+2?"]), "application/octet-stream"))])
+    client.post(f"/api/admin/assignments/{exam}/generate")
+    wait_generated(client, exam)
+    r = client.post(f"/api/admin/assignments/{exam}/grades",
+                    files=[("files", ("midterm.csv", b"NetID,Score / 15\njdoe1,11.5\nllate2,7\n", "text/csv"))])
+    assert r.status_code == 200 and r.json()["students"] == 2
+    assert [g["score"] for g in client.get(f"/api/admin/assignments/{exam}/grades").json()] == [
+        {"score": 11.5, "out_of": 15}, {"score": 7, "out_of": 15}]
+
+    # A regular student sees none of it yet.
+    login_student(client, "Jane Doe", "jdoe1")
+    assert client.get("/api/assignments").json() == [] and client.get("/api/profile").json()["homework"] == []
+    assert client.get(f"/api/assignments/{aid}").status_code == 404
+
+    # Jane's account made a test account: everything, as it will look after release, marked as not public yet.
+    client.post("/api/logout")
+    staff_login(client)
+    jane = next(s for s in client.get("/api/admin/students").json()["students"] if s["student_no"] == "jdoe1")
+    client.patch(f"/api/admin/students/{jane['id']}", json={"preview": True})
+    assert next(s for s in client.get("/api/admin/students").json()["students"] if s["student_no"] == "jdoe1")["preview"]
+    login_student(client, "Jane Doe", "jdoe1")
+    listing = client.get("/api/assignments").json()
+    assert [(a["title"], a["visible"]) for a in listing] == [("Homework 3", False), ("Midterm", False)]
+    view = client.get(f"/api/assignments/{aid}").json()
+    assert view["preview"] and not view["visible"] and view["parts"][0]["feedback"].startswith("## Summary")
+    assert all(q["answer"] for q in client.get(f"/api/assignments/{exam}").json()["questions"])
+    status, _ = chat(client, "why?", assignment={"id": aid})
+    assert status == 200
+    page = client.get("/api/profile").json()
+    assert page["preview"]
+    assert [(h["title"], h["kind"], h["score"], h["visible_to_students"]) for h in page["homework"]] == [
+        ("Homework 3", "homework", {"score": 17, "out_of": 20}, False), ("Midterm", "exam", {"score": 11.5, "out_of": 15}, False)]
+
+    # Lilian, a regular student, still sees nothing, even once the midterm is visible but its answers aren't released.
+    client.post("/api/logout")
+    staff_login(client)
+    client.patch(f"/api/admin/assignments/{exam}", json={"visible": True})
+    login_student(client, "Lilian Late", "llate2")
+    assert [(h["title"], h["score"]) for h in client.get("/api/profile").json()["homework"]] == [("Midterm", None)]
+    client.post("/api/logout")
+    staff_login(client)
+    client.patch(f"/api/admin/assignments/{exam}", json={"released": True})
+    login_student(client, "Lilian Late", "llate2")
+    assert client.get("/api/profile").json()["homework"][0]["score"] == {"score": 7, "out_of": 15}

@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS students (
     disabled    INTEGER NOT NULL DEFAULT 0,
     password_hash    TEXT,                 -- NULL until the student chooses a password at first sign-in
     password_set_at  TEXT,
+    preview     INTEGER NOT NULL DEFAULT 0,   -- a course staff test account: sees hidden and unreleased work
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -180,3 +181,5 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE students ADD COLUMN password_set_at TEXT")
         # Sign-in now needs a password: end the sessions started without one.
         conn.execute("DELETE FROM sessions WHERE kind = 'student'")
+    if "preview" not in columns:
+        conn.execute("ALTER TABLE students ADD COLUMN preview INTEGER NOT NULL DEFAULT 0")

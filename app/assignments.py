@@ -335,7 +335,7 @@ def import_submissions(aid: int, cands: list[Candidate]) -> dict[str, Any]:
 OWN_PIECE_CHARS = 1600
 
 
-def own_work(student_id: int) -> list[tuple[str, str, str]]:
+def own_work(student_id: int, preview: bool = False) -> list[tuple[str, str, str]]:
     """(source, location, text) excerpts of a student's own homework, for retrieval when they ask questions.
 
     Same rule as asking in Assignments: only homework that is visible and whose feedback has been released
@@ -346,7 +346,8 @@ def own_work(student_id: int) -> list[tuple[str, str, str]]:
         rows = conn.execute(
             "SELECT a.title, a.released, x.part, x.stored, x.feedback, x.feedback_state FROM submissions x "
             "JOIN assignments a ON a.id = x.assignment_id WHERE x.student_id = ? AND a.kind = 'homework' "
-            "AND a.visible = 1 AND a.released = 1 ORDER BY a.position, a.id, x.part", (student_id,)).fetchall()
+            + ("" if preview else "AND a.visible = 1 AND a.released = 1 ") + "ORDER BY a.position, a.id, x.part",
+            (student_id,)).fetchall()
     out: list[tuple[str, str, str]] = []
     for r in rows:
         part = r["part"] or "notebook"
@@ -356,7 +357,7 @@ def own_work(student_id: int) -> list[tuple[str, str, str]]:
         except Exception:
             pieces = ()
         out += [(f"{r['title']} — your submission", f"{part}, {where}", text) for where, text in pieces]
-        if r["released"] and r["feedback_state"] == "done" and r["feedback"]:
+        if (r["released"] or preview) and r["feedback_state"] == "done" and r["feedback"]:
             out += [(f"{r['title']} — AI feedback on your work", part, text) for text in _feedback_pieces(r["feedback"])]
     return out
 
@@ -372,9 +373,9 @@ OWN_WORK_SPECIFIC = 1.1     # about one distinctive word matched: enough for que
 OWN_WORK_MIN_SCORE = 1.8    # about two: needed for other questions
 
 
-def own_work_hits(student_id: int, query: str) -> list[search.Hit]:
+def own_work_hits(student_id: int, query: str, preview: bool = False) -> list[search.Hit]:
     """Excerpts of the student's own homework that relate to their question (often none)."""
-    docs = own_work(student_id)
+    docs = own_work(student_id, preview)
     if not docs:
         return []
     is_feedback = lambda d: d[0].endswith("AI feedback on your work")   # noqa: E731

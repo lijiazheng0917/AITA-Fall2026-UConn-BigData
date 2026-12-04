@@ -23,27 +23,33 @@ const Profile = (() => {
 
   function homework(p) {
     const rows = p.homework.map((h) => {
+      const exam = h.kind === 'exam';
       let score;
       if (h.score) score = el('strong', {}, number(h.score.score) + (h.score.out_of ? ` / ${number(h.score.out_of)}` : ''));
       else score = el('span', { class: 'muted' }, h.released ? '—' : 'Not released yet');
+      // A test account also sees what students can't yet; say so.
+      const note = !h.visible_to_students ? 'hidden from students'
+        : !h.released_to_students && p.preview ? 'not released to students' : '';
+      let submission;
+      if (exam) submission = el('span', { class: 'muted' }, 'Exam');
+      else if (h.submitted) submission = `Submitted${h.submitted_at ? ` ${formatLocal(h.submitted_at)}` : ''}`;
+      else submission = el('span', { class: 'muted' }, 'Not submitted');
       return el('tr', {},
-        el('td', {}, h.title),
-        el('td', {}, h.submitted
-          ? `Submitted${h.submitted_at ? ` ${formatLocal(h.submitted_at)}` : ''}`
-          : el('span', { class: 'muted' }, 'Not submitted')),
+        el('td', {}, h.title, note ? el('div', { class: 'muted small' }, note) : null),
+        el('td', {}, submission),
         el('td', {}, score),
         el('td', {}, el('button', { type: 'button', class: 'small ghost', onclick: () => window.openAssignment(h.id) },
-          h.submitted ? 'My work & feedback' : 'Assignment')));
+          exam ? 'Questions & answers' : h.submitted ? 'My work & feedback' : 'Assignment')));
     });
     return el('section', { class: 'card panel' },
-      el('h2', {}, 'My homework'),
+      el('h2', {}, 'My homework and exams'),
       rows.length
         ? el('div', { class: 'table-wrap' }, el('table', { class: 'data' },
-          el('thead', {}, el('tr', {}, ['Homework', 'Submission', 'Score', ''].map((t) => el('th', {}, t)))),
+          el('thead', {}, el('tr', {}, ['', 'Submission', 'Score', ''].map((t) => el('th', {}, t)))),
           el('tbody', {}, rows)))
-        : el('p', { class: 'muted' }, 'Your TA hasn\'t posted any homework here yet.'),
+        : el('p', { class: 'muted' }, 'Your TA hasn\'t posted any homework or exams here yet.'),
       el('p', { class: 'muted small', style: 'margin:10px 0 0' },
-        'Scores show up here once your TA releases the feedback. HuskyCT is the official record of your grades.'));
+        'Scores show up here once your TA releases the feedback or answers. HuskyCT is the official record of your grades.'));
   }
 
   function usage(p) {
@@ -96,7 +102,10 @@ const Profile = (() => {
       main().replaceChildren(el('p', { class: 'error' }, err.message));
       return;
     }
-    main().replaceChildren(header(p), homework(p), usage(p), password(p));
+    const preview = p.preview ? el('div', { class: 'card panel notice-panel' },
+      'Test account: this page also shows homework, exams, feedback and scores that students can\'t see yet, '
+      + 'the way a student will see them once you release them.') : null;
+    main().replaceChildren(...[preview, header(p), homework(p), usage(p), password(p)].filter(Boolean));
     main().scrollTop = 0;
   }
 

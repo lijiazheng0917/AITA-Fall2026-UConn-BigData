@@ -11,8 +11,18 @@ const Assignments = (() => {
   function main() { return $('#assignment-main'); }
 
   function badge(a) {
-    if (a.kind === 'exam') return el('span', { class: 'meta' }, a.released ? 'Exam · answers available' : 'Exam');
-    return el('span', { class: 'meta' }, a.submitted ? 'Submitted' : 'Not submitted');
+    const hidden = a.visible === false ? ' · hidden from students' : '';   // only test accounts see hidden items
+    if (a.kind === 'exam') return el('span', { class: 'meta' }, (a.released ? 'Exam · answers available' : 'Exam') + hidden);
+    return el('span', { class: 'meta' }, (a.submitted ? 'Submitted' : 'Not submitted') + hidden);
+  }
+
+  /** On a course staff test account: say what students can't see yet. */
+  function previewNotice(a) {
+    if (!a.preview || (a.visible && a.released)) return null;
+    const what = !a.visible ? 'This is hidden from students'
+      : `Students can't see the ${a.kind === 'exam' ? 'answers' : 'AI feedback'} yet`;
+    return el('div', { class: 'card panel notice-panel' },
+      `Test account: ${what}. You're seeing it the way a student will once you make it visible and release it.`);
   }
 
   function renderList() {
@@ -140,6 +150,8 @@ const Assignments = (() => {
     }
     renderList();
     main().replaceChildren(el('h1', { class: 'assignment-title' }, current.title));
+    const notice = previewNotice(current);
+    if (notice) main().append(notice);
     if (current.mode === 'submission') renderSubmission(current);
     else if (current.mode === 'handout') renderHandout(current);
     else renderExam(current);

@@ -114,6 +114,11 @@ class Actor:
     def lock_key(self) -> str:
         return "staff" if self.student is None else f"s{self.student['id']}"
 
+    @property
+    def preview(self) -> bool:
+        """A course staff test account: sees hidden homework and exams, and unreleased feedback, answers and scores."""
+        return self.student is not None and bool(self.student["preview"])
+
 
 def _load_student(student_id: int) -> sqlite3.Row | None:
     with db.get_conn() as conn:
@@ -319,18 +324,22 @@ async def my_profile(request: Request):
             "SELECT COUNT(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id "
             "WHERE c.student_id = ? AND c.is_staff = 0 AND m.role = 'user'", (st["id"],)).fetchone()[0]
         homework = []
-        for a in conn.execute("SELECT * FROM assignments WHERE visible = 1 AND kind = 'homework' ORDER BY position, id"):
+        visible = "" if actor.preview else "WHERE visible = 1 "
+        for a in conn.execute(f"SELECT * FROM assignments {visible}ORDER BY position, id"):
             submitted = conn.execute("SELECT MAX(submitted_at) AS at, COUNT(*) AS n FROM submissions "
                                      "WHERE assignment_id = ? AND student_id = ?", (a["id"], st["id"])).fetchone()
             grade = conn.execute("SELECT details FROM grades WHERE assignment_id = ? AND student_id = ?",
                                  (a["id"], st["id"])).fetchone()
-            # Same rule as the feedback: nothing about grading until the TA releases it. Only the score, never notes.
-            score = grades.score_of(grade["details"]) if grade and a["released"] else None
-            homework.append({"id": a["id"], "title": a["title"], "submitted": bool(submitted["n"]),
-                             "submitted_at": submitted["at"], "released": bool(a["released"]), "score": score})
+            # Same rule as the feedback and exam answers: nothing about grading until the TA releases it.
+            # Only the score, never the grader's notes.
+            released = bool(a["released"]) or actor.preview
+            score = grades.score_of(grade["details"]) if grade and released else None
+            homework.append({"id": a["id"], "title": a["title"], "kind": a["kind"], "submitted": bool(submitted["n"]),
+                             "submitted_at": submitted["at"], "released": released, "score": score,
+                             "visible_to_students": bool(a["visible"]), "released_to_students": bool(a["released"])})
     return {"name": st["name"], "student_no": st["student_no"], "id_label": settings_mod.load().id_label,
             "password_set_at": st["password_set_at"], "spent_usd": round(float(st["spent_usd"]), 6),
-            "questions": questions, "homework": homework}
+            "questions": questions, "homework": homework, "preview": actor.preview}
 
 
 @app.post("/api/password/change")
@@ -628,7 +637,7 @@ async def chat(body: ChatIn, request: Request):
         exclude = {(h.source, h.location) for h in focus_hits}
         own_hits = []   # the student's own homework, when it relates to the question
         if actor.student is not None and not body.assignment:
-            own_hits = await asyncio.to_thread(assignments.own_work_hits, actor.student["id"], query)
+            own_hits = await asyncio.to_thread(assignments.own_work_hits, actor.student["id"], query, actor.preview)
         hits = pinned + focus_hits + own_hits + await index_manager.search(
             query, max(2, config.RETRIEVAL_TOP_K - len(focus_hits) - len(pinned) - len(own_hits)), exclude)
         asked = f"{pin_note}\n{question}" if pin_note else question
@@ -806,7 +815,7 @@ def _assignment_row(aid: int) -> sqlite3.Row:
 
 def _visible_assignment(actor: Actor, aid: int) -> sqlite3.Row:
     a = _assignment_row(aid)
-    if actor.student is not None and not a["visible"]:
+    if actor.student is not None and not a["visible"] and not actor.preview:
         raise HTTPException(404, "Assignment not found.")
     return a
 
@@ -831,7 +840,7 @@ def _assignment_context(actor: Actor, focus: AssignmentFocus) -> tuple[list[Hit]
     a = _visible_assignment(actor, focus.id)
     with db.get_conn() as conn:
         if a["kind"] == "exam":
-            if actor.student is not None and not a["released"]:
+            if actor.student is not None and not a["released"] and not actor.preview:
                 raise HTTPException(403, "The answers for this exam haven't been released yet.")
             qs = conn.execute("SELECT * FROM exam_questions WHERE assignment_id = ? ORDER BY qno", (a["id"],)).fetchall()
             if focus.qno is not None:
@@ -852,7 +861,7 @@ def _assignment_context(actor: Actor, focus: AssignmentFocus) -> tuple[list[Hit]
                             (a["id"], actor.student["id"])).fetchall()
     if not subs:
         raise HTTPException(403, "You can ask about this assignment here after you've submitted it.")
-    if not a["released"]:
+    if not a["released"] and not actor.preview:
         raise HTTPException(403, "Feedback for this assignment hasn't been released yet.")
     if focus.part:
         subs = [x for x in subs if x["part"] == focus.part] or subs
@@ -878,7 +887,8 @@ async def list_assignments(request: Request):
     actor = current_actor(request)
     with db.get_conn() as conn:
         rows = conn.execute(
-            "SELECT * FROM assignments " + ("" if actor.student is None else "WHERE visible = 1 ") + "ORDER BY position, id"
+            "SELECT * FROM assignments " + ("" if actor.student is None or actor.preview else "WHERE visible = 1 ")
+            + "ORDER BY position, id"
         ).fetchall()
         mine = set()
         if actor.student is not None:
@@ -893,10 +903,10 @@ async def get_assignment(aid: int, request: Request):
     actor = current_actor(request)
     a = _visible_assignment(actor, aid)
     base = {"id": a["id"], "title": a["title"], "kind": a["kind"], "released": bool(a["released"]),
-            "data_files": _data_files(aid)}
+            "visible": bool(a["visible"]), "preview": actor.preview, "data_files": _data_files(aid)}
     with db.get_conn() as conn:
         if a["kind"] == "exam":
-            show = bool(a["released"]) or actor.student is None
+            show = bool(a["released"]) or actor.student is None or actor.preview
             qs = conn.execute("SELECT * FROM exam_questions WHERE assignment_id = ? ORDER BY qno", (aid,)).fetchall()
             return {**base, "mode": "exam", "questions": [
                 {"qno": q["qno"], "question": q["question"],
@@ -912,7 +922,7 @@ async def get_assignment(aid: int, request: Request):
             cells = notebook_view(assignments.load_notebook(sub["stored"]))
         except Exception:
             cells = []
-        released = bool(a["released"]) and sub["feedback_state"] == "done"
+        released = (bool(a["released"]) or actor.preview) and sub["feedback_state"] == "done"
         parts.append({"part": sub["part"], "original_name": sub["original_name"], "submitted_at": sub["submitted_at"],
                       "cells": cells, "feedback": sub["feedback"] if released else None})
     return {**base, "mode": "submission", "parts": parts}
@@ -1091,8 +1101,7 @@ MAX_GRADES_BYTES = 20 * 1024 * 1024
 async def admin_import_grades(aid: int, request: Request, files: list[UploadFile] = File(...)):
     """The staff's grading spreadsheet(s). Replaces the grades imported before for this homework."""
     require_staff(request)
-    if _assignment_row(aid)["kind"] != "homework":
-        raise HTTPException(400, "Grades belong to homework, not exams.")
+    _assignment_row(aid)
     uploads = []
     for upload in files:
         name = assignments.safe_name(upload.filename or "")
@@ -1119,6 +1128,17 @@ async def admin_import_grades(aid: int, request: Request, files: list[UploadFile
             "AND x.student_id NOT IN (SELECT student_id FROM grades WHERE assignment_id = ?) ORDER BY s.name", (aid, aid))]
     return {"students": len(parsed.details), "rubric": bool(parsed.rubric), "unknown_netids": parsed.unknown,
             "submitted_without_grades": ungraded, "messages": parsed.messages}
+
+
+@app.get("/api/admin/assignments/{aid}/grades")
+async def admin_list_grades(aid: int, request: Request):
+    """Each graded student's overall score (what they'll see on their page after release)."""
+    require_staff(request)
+    _assignment_row(aid)
+    with db.get_conn() as conn:
+        rows = conn.execute("SELECT s.name, s.student_no, g.details FROM grades g JOIN students s ON s.id = g.student_id "
+                            "WHERE g.assignment_id = ? ORDER BY s.name", (aid,)).fetchall()
+    return [{"name": r["name"], "student_no": r["student_no"], "score": grades.score_of(r["details"])} for r in rows]
 
 
 @app.put("/api/admin/assignments/{aid}/rubric")
@@ -1319,6 +1339,7 @@ async def admin_students(request: Request):
             "id": r["id"], "name": r["name"], "student_no": r["student_no"],
             "custom_budget": r["budget_usd"] is not None, "disabled": bool(r["disabled"]),
             "password_set": r["password_hash"] is not None, "password_set_at": r["password_set_at"],
+            "preview": bool(r["preview"]),
             "questions": r["questions"], "last_active": r["last_active"], **student_quota(r, s),
         })
     return {"default_budget_usd": s.default_budget_usd, "id_label": s.id_label, "students": students}
@@ -1379,6 +1400,7 @@ class StudentPatch(BaseModel):
     budget_usd: float | None = Field(default=None, ge=0)
     use_default_budget: bool = False
     disabled: bool | None = None
+    preview: bool | None = None
     reset_spent: bool = False
 
 
@@ -1401,6 +1423,9 @@ async def admin_update_student(student_id: int, body: StudentPatch, request: Req
     if body.disabled is not None:
         sets.append("disabled = ?")
         args.append(1 if body.disabled else 0)
+    if body.preview is not None:
+        sets.append("preview = ?")
+        args.append(1 if body.preview else 0)
     if body.reset_spent:
         sets.append("spent_usd = 0")
     if sets:

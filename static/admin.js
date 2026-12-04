@@ -185,11 +185,16 @@ TAB_RENDERERS.students = async function renderStudents() {
       el('td', {}, s.password_set
         ? el('span', { title: s.password_set_at ? `Set ${formatTime(s.password_set_at)}` : '' }, 'set')
         : el('span', { class: 'muted' }, 'not yet')),
-      el('td', {}, s.disabled ? el('span', { class: 'badge red' }, 'Disabled') : el('span', { class: 'badge blue' }, 'Active')),
+      el('td', {}, s.disabled ? el('span', { class: 'badge red' }, 'Disabled') : el('span', { class: 'badge blue' }, 'Active'),
+        s.preview ? el('span', { class: 'badge', style: 'margin-left:4px', title: 'Sees hidden homework and exams, and unreleased feedback, answers and scores' }, 'Test account') : null),
       el('td', {},
         el('button', { type: 'button', class: 'small ghost', onclick: () => {
           convState.studentId = s.id; convState.studentName = s.name; convState.offset = 0; showTab('conversations');
         } }, 'Chats'),
+        el('button', { type: 'button', class: 'small ghost', title: 'A test account (for course staff) sees everything students will see after release, before it is released', onclick: () => {
+          if (!s.preview && !confirm(`Make ${s.name} a test account? It will see hidden homework and exams, and unreleased feedback, answers and scores. Use this only for course staff's own accounts.`)) return;
+          patch(s, { preview: !s.preview }, s.preview ? `${s.name} is a regular student again` : `${s.name} is now a test account`);
+        } }, s.preview ? 'Make regular' : 'Make test account'),
         el('button', { type: 'button', class: 'small ghost', onclick: () => patch(s, { disabled: !s.disabled }, s.disabled ? `Enabled ${s.name}` : `Disabled ${s.name}`) }, s.disabled ? 'Enable' : 'Disable'),
         el('button', { type: 'button', class: 'small ghost', onclick: () => {
           if (confirm(`Reset ${s.name}'s spending to $0?`)) patch(s, { reset_spent: true }, `Reset ${s.name}'s spending`);
@@ -478,6 +483,7 @@ async function assignmentDetail(x) {
     });
     panels.push(panel(`${x.title}: questions and answers`, genRow,
       cards.length ? el('div', {}, cards) : el('p', { class: 'muted' }, 'Upload the exam document above; it is split into questions automatically.')));
+    panels.push(await examScoresPanel(x));
   }
   return panels;
 }
@@ -518,6 +524,35 @@ function gradesPanel(x, data) {
     el('p', { class: 'small' }, data.graded_students ? `Grades on file for ${data.graded_students} student(s); see and edit each one with "View / edit" below.` : 'No grades imported yet.'),
     el('h3', {}, 'Grading rubric (sent to the AI with every submission)'), rubric,
     el('div', { style: 'margin-top:6px' }, saveRubric));
+}
+
+/** Exams: the students' scores (optional). Each student sees their own score on their page once the answers are released. */
+async function examScoresPanel(x) {
+  const scores = await call(`/api/admin/assignments/${x.id}/grades`);
+  const fileIn = el('input', { type: 'file', multiple: true, accept: '.csv,.tsv,.xlsx,.xlsm' });
+  const importBtn = el('button', { type: 'button', class: 'primary', onclick: async () => {
+    if (!fileIn.files.length) return toast('Choose your scores file first', true);
+    const form = new FormData();
+    for (const f of fileIn.files) form.append('files', f);
+    importBtn.disabled = true;
+    try {
+      const r = await call(`/api/admin/assignments/${x.id}/grades`, { method: 'POST', form });
+      asgState.gradeNotes = [`Imported scores for ${r.students} student(s).`];
+      if (r.unknown_netids.length) asgState.gradeNotes.push(`Not on the roster (skipped): ${r.unknown_netids.join(', ')}`);
+      await TAB_RENDERERS.assignments();
+    } catch (err) { toast(err.message, true); importBtn.disabled = false; }
+  } }, 'Import scores');
+  const show = (sc) => (sc ? `${sc.score}${sc.out_of ? ` / ${sc.out_of}` : ''}` : el('span', { class: 'error' }, 'no score found'));
+  return panel(`${x.title}: scores (optional)`,
+    el('p', { class: 'muted small' }, 'Import the exam scores (CSV or Excel with a NetID column and a score column, e.g. "Score / 15"). '
+      + 'Once you release the answers, each student sees only their own score on their page. Importing replaces the scores imported before.'),
+    el('div', { class: 'form-row' }, fileIn, importBtn),
+    asgState.gradeNotes.length ? el('ul', { class: 'warn', style: 'margin-top:10px' }, asgState.gradeNotes.map((n) => el('li', {}, n))) : null,
+    scores.length
+      ? el('div', { class: 'table-wrap', style: 'margin-top:10px' }, el('table', { class: 'data' },
+        el('thead', {}, el('tr', {}, ['Student', 'NetID', 'Score'].map((h) => el('th', {}, h)))),
+        el('tbody', {}, scores.map((g) => el('tr', {}, el('td', {}, g.name), el('td', {}, g.student_no), el('td', {}, show(g.score)))))))
+      : el('p', { class: 'small' }, 'No scores imported yet.'));
 }
 
 async function viewSubmission(id) {
