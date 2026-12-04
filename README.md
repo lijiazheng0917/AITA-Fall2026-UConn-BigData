@@ -78,7 +78,7 @@ Every request is checked on the server against the signed-in student.
 - A student only ever sees their own submissions, feedback, scores, notebooks and conversations. When a question brings in their homework, only their own work is searched.
 - Feedback, comments and exam answers stay hidden until the staff release them, and until then the AI won't discuss that work either.
 - Students who didn't submit an assignment see only its handout, and its page offers them no AI help.
-- Course staff can read conversations, to see where students struggle; the sign-in page tells students their questions are recorded. Feedback to the staff can be anonymous.
+- Course staff can read conversations, to see where students struggle. Feedback to the staff can be anonymous.
 
 ### What leaves the server?
 
