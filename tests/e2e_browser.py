@@ -136,7 +136,8 @@ def main() -> int:
             expect(page.locator("#quota")).to_be_hidden()   # budgets are hidden from students by default
             expect(page.locator(".welcome")).to_be_visible()
             expect(page.locator(".welcome")).not_to_contain_text("hints, not answers")
-            expect(page.locator(".welcome .example-q").nth(2)).to_contain_text('"lecture01" lecture')   # the latest lecture
+            expect(page.locator(".welcome .example-q")).to_have_count(3)
+            expect(page.locator(".welcome .example-q").nth(1)).to_contain_text('"lecture01" lecture')   # the latest lecture
             page.locator(".welcome .example-q").first.click()
             assert page.input_value("#chat-input") == "Why did I lose points on my homework?"
             page.fill("#chat-input", "Which week is the midterm exam?")

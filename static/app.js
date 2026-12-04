@@ -222,10 +222,8 @@ function exampleQuestions() {
   const hw = ex.homework || 'my homework';
   return [
     `Why did I lose points on ${hw}?`,
-    `What did I do wrong in ${hw}, and how do I fix it?`,
     ex.deck ? `I don't understand the "${ex.deck}" lecture. Can you explain the main ideas?`
       : 'I don\'t understand this week\'s lecture. Can you explain the main ideas?',
-    'Why does my code give "KeyError: \'price\'"?',
     'Can you help me review for the exam? What should I know about overfitting?',
   ];
 }
