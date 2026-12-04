@@ -78,6 +78,14 @@ label > input, label > textarea, label > select { margin-top: 4px; color: var(--
 .tabs { display: flex; gap: 4px; }
 .tabs button { border: none; background: transparent; color: var(--muted); padding: 6px 12px; }
 .tabs button.active { background: var(--primary-soft); color: var(--primary-dark); font-weight: 600; }
+/* On the student page the tabs are drawn as buttons, so it's obvious they can be clicked. */
+.tabs.boxed { gap: 8px; }
+.tabs.boxed button {
+  border: 1px solid #cfd5e1; background: #fff; color: var(--text); padding: 5px 14px;
+  box-shadow: 0 1px 2px rgba(17, 24, 39, .06);
+}
+.tabs.boxed button:hover { background: #f1f4fa; border-color: #aeb7c8; }
+.tabs.boxed button.active { background: var(--primary-soft); border-color: #93b4f5; color: var(--primary-dark); font-weight: 600; }
 .spacer { flex: 1; }
 .quota { display: grid; gap: 3px; min-width: 170px; font-size: 13px; }
 .quota-bar { height: 6px; background: #edf0f6; border-radius: 99px; overflow: hidden; }
@@ -85,7 +93,7 @@ label > input, label > textarea, label > select { margin-top: 4px; color: var(--
 .quota.low .quota-fill { background: #f59e0b; }
 .quota.empty .quota-fill { background: var(--danger); }
 .quota.empty .quota-text { color: var(--danger); }
-.userbox { display: flex; align-items: center; gap: 8px; font-size: 14px; }
+.userbox { display: flex; align-items: center; gap: 8px; font-size: 14px; margin-left: auto; } /* stays on the right when the bar wraps */
 
 /* ---------- chat */
 .chat-layout { flex: 1; display: grid; grid-template-columns: 250px 1fr; min-height: 0; }
@@ -291,12 +299,18 @@ textarea.prompt { min-height: 300px; font-family: var(--mono); font-size: 13px; 
   .sidebar { display: none; position: fixed; top: 0; bottom: 0; left: 0; width: 260px; z-index: 40; box-shadow: var(--shadow); }
   .sidebar.open { display: flex; }
   .quota { min-width: 120px; }
+  .tabs.boxed { flex-wrap: wrap; gap: 6px; }
+  .tabs.boxed button { padding: 4px 10px; font-size: 14px; }
   .cell { grid-template-columns: 30px minmax(0, 1fr); }
   .cell-insert::before { left: 30px; }
   .msg.user .bubble { max-width: 92%; }
   .practice { display: flex; flex-direction: column; overflow-y: auto; }
   .practice > .deck-list { max-height: 28vh; border-right: none; border-bottom: 1px solid var(--border); }
   .practice-main { overflow: visible; }
+}
+@media (max-width: 480px) {
+  /* A phone can't fit the four tabs in one row: two rows of two, full width, instead of one tab on its own */
+  .tabs.boxed { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
 }
 @media (min-width: 761px) { #toggle-sidebar { display: none; } }
 @media (max-width: 1150px) {
