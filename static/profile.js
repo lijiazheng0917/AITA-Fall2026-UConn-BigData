@@ -102,7 +102,8 @@ const Profile = (() => {
       main().replaceChildren(el('p', { class: 'error' }, err.message));
       return;
     }
-    const preview = p.preview ? el('div', { class: 'card panel notice-panel' },
+    const early = p.homework.some((h) => !h.visible_to_students || !h.released_to_students);
+    const preview = p.preview && early ? el('div', { class: 'card panel notice-panel' },
       'Test account: this page also shows homework, exams, feedback and scores that students can\'t see yet, '
       + 'the way a student will see them once you release them.') : null;
     main().replaceChildren(...[preview, header(p), homework(p), usage(p), password(p)].filter(Boolean));
