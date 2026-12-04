@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS assignments (
     visible     INTEGER NOT NULL DEFAULT 0,
     released    INTEGER NOT NULL DEFAULT 0,
     position    INTEGER NOT NULL DEFAULT 0,
+    rubric      TEXT NOT NULL DEFAULT '',   -- the staff's grading rubric, for the AI (see grades)
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -99,6 +100,16 @@ CREATE TABLE IF NOT EXISTS submissions (
     feedback_error     TEXT,
     feedback_cost_usd  REAL NOT NULL DEFAULT 0,
     UNIQUE (assignment_id, student_id, part)
+);
+
+-- The course staff's own grading of each student (scores and notes, imported from their spreadsheet).
+-- It goes to the model with the submission so the AI feedback agrees with the official grades;
+-- students never see it.
+CREATE TABLE IF NOT EXISTS grades (
+    assignment_id  INTEGER NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+    student_id     INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    details        TEXT NOT NULL,
+    PRIMARY KEY (assignment_id, student_id)
 );
 
 CREATE TABLE IF NOT EXISTS exam_questions (
@@ -153,3 +164,11 @@ def init_db() -> None:
     with get_conn() as conn:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(SCHEMA)
+        _migrate(conn)
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Columns added after a table was first created (CREATE TABLE IF NOT EXISTS won't add them)."""
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(assignments)")}
+    if "rubric" not in columns:
+        conn.execute("ALTER TABLE assignments ADD COLUMN rubric TEXT NOT NULL DEFAULT ''")

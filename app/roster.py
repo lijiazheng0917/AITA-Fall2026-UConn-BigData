@@ -49,7 +49,7 @@ def normalize_name(value: Any) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip()
 
 
-def _name_tokens(value: Any) -> list[str]:
+def name_tokens(value: Any) -> list[str]:
     return [t for t in re.split(r"[\s,.，、·]+", str(value or "").casefold()) if t]
 
 
@@ -59,7 +59,7 @@ def names_match(roster_name: str, typed_name: str) -> bool:
     Ignores case, spacing, punctuation and word order ("Smith, John" == "John Smith" == "john smith"),
     and allows leaving out middle names ("John Smith" matches "John Michael Smith").
     """
-    a, b = _name_tokens(roster_name), _name_tokens(typed_name)
+    a, b = name_tokens(roster_name), name_tokens(typed_name)
     if not a or not b:
         return False
     if "".join(a) == "".join(b) or sorted(a) == sorted(b):
@@ -83,14 +83,15 @@ def _find_column(headers: list[str], aliases: tuple[str, ...], taken: set[int]) 
     return None
 
 
-def _read_rows(filename: str, data: bytes) -> list[list[Any]]:
+def read_tables(filename: str, data: bytes) -> list[tuple[str, list[list[Any]]]]:
+    """(sheet name, rows) for every sheet of an Excel file, or the one table of a CSV (sheet name '')."""
     lower = filename.lower()
     if lower.endswith((".xlsx", ".xlsm")):
         from openpyxl import load_workbook
 
         wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
         try:
-            return [list(row) for row in wb.worksheets[0].iter_rows(values_only=True)]
+            return [(ws.title, [list(row) for row in ws.iter_rows(values_only=True)]) for ws in wb.worksheets]
         finally:
             wb.close()
     if lower.endswith(".xls"):
@@ -105,7 +106,11 @@ def _read_rows(filename: str, data: bytes) -> list[list[Any]]:
         dialect = csv.Sniffer().sniff(text[:4096], delimiters=",\t;")
     except csv.Error:
         dialect = csv.excel
-    return [row for row in csv.reader(io.StringIO(text), dialect)]
+    return [("", [row for row in csv.reader(io.StringIO(text), dialect)])]
+
+
+def _read_rows(filename: str, data: bytes) -> list[list[Any]]:
+    return read_tables(filename, data)[0][1]
 
 
 def parse_roster(filename: str, data: bytes) -> RosterParse:

@@ -24,7 +24,7 @@ from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import assignments, config, db, llm, prompts, roster, security, slides
+from . import assignments, config, db, grades, llm, prompts, roster, security, slides
 from . import settings as settings_mod
 from .ingest import display_outputs, notebook_cells, notebook_model_text, notebook_title, notebook_view
 from .search import Hit
@@ -755,8 +755,14 @@ def _assignment_context(actor: Actor, focus: AssignmentFocus) -> tuple[list[Hit]
         if sub["feedback"]:
             hits.append(Hit(f"{a['title']} — AI feedback", sub["part"] or "notebook", sub["feedback"], 1.0))
     note = (f"(The student is asking about their own submitted work for {a['title']} and the feedback on it, shown as the "
-            "first excerpts. The assignment is closed and they have submitted, so you may explain the correct approach in full.)")
-    return hits, note, a["title"]
+            "first excerpts. The assignment is closed and they have submitted, so you may explain the correct approach in full.")
+    with db.get_conn() as conn:
+        graded = conn.execute("SELECT 1 FROM grades WHERE assignment_id = ? AND student_id = ?",
+                              (a["id"], actor.student["id"])).fetchone()
+    if graded:
+        note += (" The feedback follows the course staff's official grading, which is final: explain it, but don't re-grade "
+                 "the work or guess at points; questions about the grade itself go to the course staff.")
+    return hits, note + ")", a["title"]
 
 
 @app.get("/api/assignments")
@@ -970,19 +976,68 @@ async def admin_import_submissions(aid: int, request: Request, files: list[Uploa
     return {**result, "skipped_files": skipped}
 
 
-@app.get("/api/admin/assignments/{aid}/submissions")
-async def admin_list_submissions(aid: int, request: Request):
+MAX_GRADES_BYTES = 20 * 1024 * 1024
+
+
+@app.post("/api/admin/assignments/{aid}/grades")
+async def admin_import_grades(aid: int, request: Request, files: list[UploadFile] = File(...)):
+    """The staff's grading spreadsheet(s). Replaces the grades imported before for this homework."""
+    require_staff(request)
+    if _assignment_row(aid)["kind"] != "homework":
+        raise HTTPException(400, "Grades belong to homework, not exams.")
+    uploads = []
+    for upload in files:
+        name = assignments.safe_name(upload.filename or "")
+        if not name.lower().endswith((".csv", ".tsv", ".xlsx", ".xlsm")):
+            raise HTTPException(400, f"{name}: upload your grades as a .csv or .xlsx file.")
+        data = await upload.read(MAX_GRADES_BYTES + 1)
+        if len(data) > MAX_GRADES_BYTES:
+            raise HTTPException(400, f"{name}: larger than 20 MB")
+        uploads.append((name, data))
+    with db.get_conn() as conn:
+        on_roster = {r["student_no"]: (r["id"], r["name"]) for r in conn.execute("SELECT id, student_no, name FROM students")}
+    parsed = await asyncio.to_thread(grades.parse_grades, uploads, on_roster)
+    if not parsed.details:
+        raise HTTPException(400, "Couldn't find any of your students' NetIDs in " + ", ".join(n for n, _ in uploads)
+                            + ". " + " ".join(parsed.messages))
+    with db.transaction() as conn:
+        conn.execute("DELETE FROM grades WHERE assignment_id = ?", (aid,))
+        conn.executemany("INSERT INTO grades(assignment_id, student_id, details) VALUES (?, ?, ?)",
+                         [(aid, sid, text) for sid, text in parsed.details.items()])
+        if parsed.rubric:
+            conn.execute("UPDATE assignments SET rubric = ? WHERE id = ?", (parsed.rubric, aid))
+        ungraded = [r["name"] for r in conn.execute(
+            "SELECT DISTINCT s.name FROM submissions x JOIN students s ON s.id = x.student_id WHERE x.assignment_id = ? "
+            "AND x.student_id NOT IN (SELECT student_id FROM grades WHERE assignment_id = ?) ORDER BY s.name", (aid, aid))]
+    return {"students": len(parsed.details), "rubric": bool(parsed.rubric), "unknown_netids": parsed.unknown,
+            "submitted_without_grades": ungraded, "messages": parsed.messages}
+
+
+@app.put("/api/admin/assignments/{aid}/rubric")
+async def admin_edit_rubric(aid: int, body: TextIn, request: Request):
     require_staff(request)
     _assignment_row(aid)
     with db.get_conn() as conn:
+        conn.execute("UPDATE assignments SET rubric = ? WHERE id = ?", (body.text.strip(), aid))
+    return {"ok": True}
+
+
+@app.get("/api/admin/assignments/{aid}/submissions")
+async def admin_list_submissions(aid: int, request: Request):
+    require_staff(request)
+    a = _assignment_row(aid)
+    with db.get_conn() as conn:
         subs = conn.execute(
             "SELECT x.id, x.part, x.original_name, x.submitted_at, x.feedback_state, x.feedback_error, x.feedback_cost_usd, "
-            "s.name, s.student_no FROM submissions x JOIN students s ON s.id = x.student_id "
+            "s.name, s.student_no, EXISTS (SELECT 1 FROM grades g WHERE g.assignment_id = x.assignment_id "
+            "AND g.student_id = x.student_id) AS graded FROM submissions x JOIN students s ON s.id = x.student_id "
             "WHERE x.assignment_id = ? ORDER BY s.name, x.part", (aid,)).fetchall()
         missing = conn.execute(
             "SELECT name, student_no FROM students WHERE id NOT IN "
             "(SELECT student_id FROM submissions WHERE assignment_id = ?) ORDER BY name", (aid,)).fetchall()
-    return {"submissions": [dict(r) for r in subs], "missing": [dict(r) for r in missing]}
+        graded = conn.execute("SELECT COUNT(*) FROM grades WHERE assignment_id = ?", (aid,)).fetchone()[0]
+    return {"submissions": [{**dict(r), "graded": bool(r["graded"])} for r in subs], "missing": [dict(r) for r in missing],
+            "graded_students": graded, "rubric": a["rubric"]}
 
 
 @app.get("/api/admin/submissions/{sub_id}")
@@ -993,10 +1048,33 @@ async def admin_get_submission(sub_id: int, request: Request):
                            "WHERE x.id = ?", (sub_id,)).fetchone()
     if row is None:
         raise HTTPException(404, "Submission not found.")
+    with db.get_conn() as conn:
+        grade = conn.execute("SELECT details FROM grades WHERE assignment_id = ? AND student_id = ?",
+                             (row["assignment_id"], row["student_id"])).fetchone()
     return {"id": row["id"], "name": row["name"], "student_no": row["student_no"], "part": row["part"],
             "original_name": row["original_name"], "submitted_at": row["submitted_at"],
             "feedback": row["feedback"], "feedback_state": row["feedback_state"], "feedback_error": row["feedback_error"],
+            "grade": grade["details"] if grade else "",
             "cells": notebook_view(assignments.load_notebook(row["stored"]))}
+
+
+@app.put("/api/admin/submissions/{sub_id}/grade")
+async def admin_edit_grade(sub_id: int, body: TextIn, request: Request):
+    """The staff's grading of this student (all parts of the homework); empty text removes it."""
+    require_staff(request)
+    text = body.text.strip()
+    with db.get_conn() as conn:
+        row = conn.execute("SELECT assignment_id, student_id FROM submissions WHERE id = ?", (sub_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "Submission not found.")
+        if text:
+            conn.execute("INSERT INTO grades(assignment_id, student_id, details) VALUES (?, ?, ?) "
+                         "ON CONFLICT(assignment_id, student_id) DO UPDATE SET details = excluded.details",
+                         (row["assignment_id"], row["student_id"], text))
+        else:
+            conn.execute("DELETE FROM grades WHERE assignment_id = ? AND student_id = ?",
+                         (row["assignment_id"], row["student_id"]))
+    return {"ok": True}
 
 
 @app.put("/api/admin/submissions/{sub_id}/feedback")

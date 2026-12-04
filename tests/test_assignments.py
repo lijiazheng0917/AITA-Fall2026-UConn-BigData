@@ -248,3 +248,97 @@ def test_zip_attachment_inside_a_gradebook_is_used(client):
     subs = client.get(f"/api/admin/assignments/{aid}/submissions").json()["submissions"]
     first = client.get(f"/api/admin/submissions/{subs[0]['id']}").json()
     assert "RandomForestClassifier" in json.dumps(first["cells"])                           # the real work won the tie
+
+
+def grades_xlsx() -> bytes:
+    """A grading workbook like a TA's: title rows, a score sheet, an item-score sheet and a rubric sheet."""
+    from openpyxl import Workbook
+    wb = Workbook()
+    scores = wb.active
+    scores.title = "Scores"
+    scores.append([None])
+    scores.append(["HW3 grades, 20-point scale"])
+    scores.append(["Student", "Student ID", "Part 1 / 10", "Part 2 / 10", "Score / 20", "Errors"])
+    scores.append(["Jane Doe", "jdoe1", 10, 7, 17, "MLP has no hidden layer."])
+    scores.append(["Ghost Student", "ghost9", 10, 10, 20, None])
+    items = wb.create_sheet("Item scores")
+    items.append(["Blank reasons indicate full credit."])
+    items.append(["Student ID", "Student", "Part", "Scored item", "Earned", "Maximum", "Error"])
+    items.append(["jdoe1", "Jane Doe", 1, "Random forest", 10, 10, None])
+    items.append(["jdoe1", "Jane Doe", 2, "MLP", 7, 10, "No hidden layer."])
+    rubric = wb.create_sheet("Rubric")
+    rubric.append(["Item", "Part", "Maximum", "Partial-credit rule"])
+    rubric.append(["Random forest", 1, 10, "100 trees 5; fit 5."])
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_grade_spreadsheets_in_any_layout():
+    from app.grades import parse_grades
+    roster = {"jdoe1": (1, "Jane Doe"), "llate2": (2, "Lilian Late")}
+    csv_text = ('Student ID,Student,Score / 100,Notes\n'
+                'jdoe1,Jane Doe,90,"Random split, not stratified; deduct 10."\n'
+                'LLATE2,"Late, Lilian",100,\n')
+    g = parse_grades([("hw_scores.csv", csv_text.encode())], roster)
+    assert g.details == {1: "hw_scores.csv\n- Score / 100: 90; Notes: Random split, not stratified; deduct 10.",
+                         2: "hw_scores.csv\n- Score / 100: 100"}
+    assert g.rubric == "" and g.unknown == []
+
+    g = parse_grades([("grades.xlsx", grades_xlsx())], roster)
+    jane = g.details[1]
+    assert "Jane" not in jane                                                  # names stay out of the prompt
+    assert "- Part 1 / 10: 10; Part 2 / 10: 7; Score / 20: 17; Errors: MLP has no hidden layer." in jane
+    assert "- Part: 2; Scored item: MLP; Earned: 7; Maximum: 10; Error: No hidden layer." in jane   # rows grouped by student
+    assert list(g.details) == [1] and g.unknown == ["ghost9"]
+    assert "Random forest | 1 | 10 | 100 trees 5; fit 5." in g.rubric            # a sheet without NetIDs
+    assert "Blank reasons indicate full credit." in g.rubric and "HW3 grades, 20-point scale" in g.rubric
+
+
+def test_feedback_follows_the_staff_grades(client, fake_model):
+    aid, _ = setup_homework(client)
+    r = client.post(f"/api/admin/assignments/{aid}/grades",
+                    files=[("files", ("grades.xlsx", grades_xlsx(), "application/octet-stream"))])
+    assert r.status_code == 200, r.text
+    result = r.json()
+    assert result["students"] == 1 and result["rubric"] and result["unknown_netids"] == ["ghost9"]
+    assert result["submitted_without_grades"] == []
+    listing = client.get(f"/api/admin/assignments/{aid}/submissions").json()
+    assert listing["graded_students"] == 1 and all(s["graded"] for s in listing["submissions"])
+    assert "100 trees 5" in listing["rubric"]
+
+    client.post(f"/api/admin/assignments/{aid}/generate")
+    wait_generated(client, aid)
+    prompts = [p for p in fake_model if "student's submitted notebook" in p]
+    part2 = next(p for p in prompts if "mlp = MLPClassifier()" in p)
+    assert "No hidden layer." in part2 and "100 trees 5; fit 5." in part2
+    assert "this notebook is hw3-2.ipynb (part 2)" in part2
+    assert "your feedback must agree with it" in part2 and "Jane" not in part2
+
+    # Students never see the grading, and can't reach it.
+    client.patch(f"/api/admin/assignments/{aid}", json={"visible": True, "released": True})
+    sub_id = listing["submissions"][0]["id"]
+    login_student(client, "Jane Doe", "jdoe1")
+    assert "hidden layer" not in client.get(f"/api/assignments/{aid}").text
+    assert client.get(f"/api/admin/submissions/{sub_id}").status_code == 401
+    assert client.put(f"/api/admin/submissions/{sub_id}/grade", json={"text": "100"}).status_code == 401
+    status, _ = chat(client, "Why did I lose points?", assignment={"id": aid})
+    assert status == 200 and "official grading, which is final" in fake_model[-1]
+    assert "No hidden layer." not in fake_model[-1]                             # the raw grading stays with the staff
+
+    # The TA can correct one student's grade and the rubric; empty text removes them.
+    client.post("/api/logout")
+    staff_login(client)
+    assert client.put(f"/api/admin/submissions/{sub_id}/grade", json={"text": "Score 20/20"}).status_code == 200
+    assert client.get(f"/api/admin/submissions/{sub_id}").json()["grade"] == "Score 20/20"
+    assert client.put(f"/api/admin/assignments/{aid}/rubric", json={"text": " "}).status_code == 200
+    client.post(f"/api/admin/assignments/{aid}/generate?redo=true")
+    wait_generated(client, aid)
+    last = [p for p in fake_model if "student's submitted notebook" in p][-1]
+    assert "Score 20/20" in last and "Grading rubric" not in last
+    client.put(f"/api/admin/submissions/{sub_id}/grade", json={"text": " "})
+    assert client.get(f"/api/admin/assignments/{aid}/submissions").json()["graded_students"] == 0
+
+    # A file without any NetIDs is refused and changes nothing.
+    r = client.post(f"/api/admin/assignments/{aid}/grades", files=[("files", ("rubric.csv", b"Item,Max\nForest,10\n", "text/csv"))])
+    assert r.status_code == 400 and "NetIDs" in r.json()["detail"]

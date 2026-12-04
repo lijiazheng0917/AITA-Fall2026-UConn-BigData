@@ -44,7 +44,7 @@ FEEDBACK_PROMPT = """Assignment: {title}{part_note}
 
 === Reference solution from the instructor (for your judgment only) ===
 {solution}
-
+{grading}
 === The student's submitted notebook ===
 {submission}
 
@@ -60,7 +60,16 @@ For each graded section of the handout (keep its title and point value), start t
 ## What to review
 Two or three bullets naming the concepts or lecture topics to revisit.
 
-Rules: judge from the student's code and its outputs; if an output shows an error, say so. Don't copy code from the reference solution. Don't give a score. Stay under 600 words."""
+Rules: judge from the student's code and its outputs; if an output shows an error, say so. Don't copy code from the reference solution. Don't give a score. Stay under 600 words.{grading_rules}"""
+
+# When the staff's grades for the student are known, the feedback must agree with them.
+GRADED_RULES = """
+
+The course staff's grading above is final, and your feedback must agree with it:
+- Mark a section ✅ if it received full credit, ⚠️ if it lost some points and ❌ if it received none. Where the handout's sections and the graded items don't line up one to one, a section gets ⚠️ or ❌ only if points were taken off for something in it.
+- For every deduction, explain what was wrong or missing (based on the grader's notes, pointing to the student's code) and how to fix it.
+- Don't mark problems the grader didn't take points off for, and don't question the grade; you may mention such a problem briefly as a tip under a ✅ section.
+- Don't mention scores, points lost or the grading record itself."""
 
 EXAM_SYSTEM = (
     "You are an expert teaching assistant for the course {course}. You write correct, concise model answers "
@@ -75,6 +84,35 @@ Write in Markdown:
 **Answer:** the final answer (for questions about code, the exact output).
 **Explanation:** a short, step-by-step explanation a student can follow.
 Use code blocks and LaTeX ($...$) where they help. If the question is ambiguous, state your assumption. Stay under 300 words."""
+
+
+def grading_text(rubric: str, details: str, part: str, parts: list[str]) -> tuple[str, str]:
+    """The staff's grading for the feedback prompt, and the extra rules ('' and '' when there's none)."""
+    rubric, details = (rubric or "").strip(), (details or "").strip()
+    if not rubric and not details:
+        return "", ""
+    lines = ["", "=== The course staff's grading (never shown to the student) ==="]
+    if rubric:
+        lines += ["Grading rubric:", rubric, ""]
+    if details:
+        if len(parts) > 1 and part in parts:
+            lines.append(f"The grades below may cover all {len(parts)} parts of the assignment ({', '.join(parts)}); "
+                         f"this notebook is {part} (part {parts.index(part) + 1}), so use only what applies to it.")
+        lines += ["How the grader scored this student, with their notes:", details, ""]
+    return "\n".join(lines) + "\n", GRADED_RULES if details else ""
+
+
+def feedback_prompt(a: Any, part: str, student_nb: dict[str, Any], handout_text: dict[str, str],
+                    solution_text: dict[str, str], rubric: str = "", details: str = "") -> str:
+    grading, rules = grading_text(rubric, details, part, list(handout_text))
+    return FEEDBACK_PROMPT.format(
+        title=a["title"], part_note=f" ({part})" if part and len(handout_text) > 1 else "",
+        handout=handout_text.get(part) or next(iter(handout_text.values()), "(not provided)"),
+        solution=solution_text.get(part) or "(none provided; judge correctness yourself)",
+        grading=grading,
+        submission=notebook_model_text(student_nb, limit=60000),
+        grading_rules=rules,
+    )
 
 
 def adir(aid: int) -> Path:
@@ -340,20 +378,16 @@ class Jobs:
             rows = conn.execute(
                 f"SELECT * FROM submissions WHERE assignment_id = ? AND feedback_state IN ({','.join('?' * len(states))})",
                 (a["id"], *states)).fetchall()
+            grades = {r["student_id"]: r["details"] for r in conn.execute(
+                "SELECT student_id, details FROM grades WHERE assignment_id = ?", (a["id"],))}
         sem = asyncio.Semaphore(4)
 
         async def one(row: Any) -> None:
             async with sem:
                 self._set(row["id"], "submissions", feedback_state="running")
                 try:
-                    student_nb = load_notebook(row["stored"])
-                    part = row["part"]
-                    prompt = FEEDBACK_PROMPT.format(
-                        title=a["title"], part_note=f" ({part})" if part and len(handout_text) > 1 else "",
-                        handout=handout_text.get(part) or next(iter(handout_text.values()), "(not provided)"),
-                        solution=solution_text.get(part) or "(none provided; judge correctness yourself)",
-                        submission=notebook_model_text(student_nb, limit=60000),
-                    )
+                    prompt = feedback_prompt(a, row["part"], load_notebook(row["stored"]), handout_text, solution_text,
+                                             a["rubric"], grades.get(row["student_id"], ""))
                     messages = [{"role": "system", "content": FEEDBACK_SYSTEM.format(course=s.course_name)},
                                 {"role": "user", "content": prompt}]
                     text, usage = await llm.complete(s.model, messages, max_tokens=6000, reasoning_effort="medium")

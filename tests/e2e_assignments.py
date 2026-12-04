@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -26,6 +27,7 @@ def main() -> int:
     (work / "midterm.docx").write_bytes(make_docx(["Midterm (15 pts)", "Q1: x = [1, 33, 10], x1, x2 = np.split(x, [1])", "write x1",
                                                    "Q2: mean pooling of", [["1", "2"], ["3", "4"]]]))
     (work / "roster.csv").write_text("Name,NetID\nJane Doe,jdoe1\nLilian Late,llate2\n", encoding="utf-8")
+    (work / "grades.csv").write_text("NetID,Name,Score,Notes\njdoe1,Jane Doe,18,Forest lacks n_estimators=100 (-2)\n", encoding="utf-8")
     server = start_server(work / "data")
     problems: list[str] = []
     try:
@@ -67,8 +69,14 @@ def main() -> int:
             expect(page.locator("text=Imported 2 notebook(s) from 1 student(s).")).to_be_visible()
             expect(page.locator("text=Not on the roster (skipped): ghost9")).to_be_visible()
             expect(page.locator("text=Not submitted (1):")).to_be_visible()
+            grades_panel = page.locator("section", has=page.locator("h2", has_text="Homework 3: your grades"))
+            grades_panel.locator("input[type=file]").set_input_files(str(work / "grades.csv"))
+            grades_panel.locator("button:has-text('Import grades')").click()
+            expect(page.locator("text=Imported grades for 1 student(s)")).to_be_visible()
+            expect(page.locator("tr", has_text="hw3-1.ipynb").locator("td", has_text="imported")).to_be_visible()
             page.locator("tr", has_text="hw3-1.ipynb").locator("button:has-text('View / edit')").click()
-            page.locator("#submission-viewer textarea").fill("## Summary\nNice forest. You used **RandomForestClassifier** correctly.")
+            expect(page.locator("#submission-viewer textarea").nth(1)).to_have_value(re.compile("n_estimators=100"))
+            page.locator("#submission-viewer textarea").first.fill("## Summary\nNice forest. You used **RandomForestClassifier** correctly.")
             page.click("button:has-text('Save feedback')")
             expect(page.locator("#toast")).to_contain_text("Feedback saved")
             page.click("button:has-text('Close')")

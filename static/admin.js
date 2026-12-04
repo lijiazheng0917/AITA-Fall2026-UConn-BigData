@@ -280,7 +280,7 @@ TAB_RENDERERS.materials = async function renderMaterials() {
 
 // ================================================================== assignments (homework & exams)
 
-const asgState = { openId: null, importNotes: [], viewing: null };
+const asgState = { openId: null, importNotes: [], gradeNotes: [], viewing: null };
 
 function asgProgress(x) {
   const c = x.counts;
@@ -331,7 +331,7 @@ TAB_RENDERERS.assignments = async function renderAssignments() {
       el('td', {}, el('label', { class: 'checkbox' }, released, x.kind === 'homework' ? 'feedback released' : 'answers released')),
       el('td', { class: 'small' }, asgProgress(x), x.generating ? el('span', { class: 'badge blue', style: 'margin-left:6px' }, 'writing…') : null),
       el('td', {}, money(x.cost_usd, 4)),
-      el('td', {}, el('button', { type: 'button', class: 'small', onclick: () => { asgState.openId = x.id; asgState.viewing = null; TAB_RENDERERS.assignments(); } }, 'Manage')));
+      el('td', {}, el('button', { type: 'button', class: 'small', onclick: () => { asgState.openId = x.id; asgState.viewing = null; asgState.importNotes = []; asgState.gradeNotes = []; TAB_RENDERERS.assignments(); } }, 'Manage')));
   });
 
   const listPanel = panel('Homework & exams',
@@ -425,11 +425,13 @@ async function assignmentDetail(x) {
       } catch (err) { toast(err.message, true); importBtn.disabled = false; }
     } }, 'Import');
     const data = await call(`/api/admin/assignments/${x.id}/submissions`);
+    panels.push(gradesPanel(x, data));
     const stateBadge = (s) => el('span', { class: 'badge' + (s.feedback_state === 'error' ? ' red' : s.feedback_state === 'done' ? ' blue' : '') },
       { pending: 'waiting', running: 'writing…', done: 'written', error: 'failed' }[s.feedback_state]);
     const subRows = data.submissions.map((s) => el('tr', {},
       el('td', {}, s.name), el('td', {}, s.student_no), el('td', {}, s.part || '—'),
       el('td', {}, s.submitted_at ? formatLocal(s.submitted_at) : '—'),
+      el('td', {}, s.graded ? 'imported' : el('span', { class: 'muted' }, '—')),
       el('td', {}, stateBadge(s), s.feedback_error ? el('div', { class: 'error small' }, s.feedback_error) : null),
       el('td', {},
         el('button', { type: 'button', class: 'small', onclick: () => viewSubmission(s.id) }, 'View / edit'),
@@ -448,7 +450,7 @@ async function assignmentDetail(x) {
       data.missing.length ? el('p', { class: 'small' }, el('strong', {}, `Not submitted (${data.missing.length}): `),
         data.missing.map((m) => `${m.name} (${m.student_no})`).join(', '), el('span', { class: 'muted' }, ' — they see only the handout.')) : null,
       subRows.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'data' },
-        el('thead', {}, el('tr', {}, ['Student', 'NetID', 'Part', 'Submitted', 'AI feedback', ''].map((h) => el('th', {}, h)))),
+        el('thead', {}, el('tr', {}, ['Student', 'NetID', 'Part', 'Submitted', 'Your grade', 'AI feedback', ''].map((h) => el('th', {}, h)))),
         el('tbody', {}, subRows))) : el('p', { class: 'muted' }, 'No submissions imported yet.'),
       el('div', { id: 'submission-viewer' })));
   } else {
@@ -472,6 +474,43 @@ async function assignmentDetail(x) {
   return panels;
 }
 
+/** Optional: the TA's own grading spreadsheet, so the AI feedback agrees with the official grades. */
+function gradesPanel(x, data) {
+  const fileIn = el('input', { type: 'file', multiple: true, accept: '.csv,.tsv,.xlsx,.xlsm' });
+  const importBtn = el('button', { type: 'button', class: 'primary', onclick: async () => {
+    if (!fileIn.files.length) return toast('Choose your grades file first', true);
+    const form = new FormData();
+    for (const f of fileIn.files) form.append('files', f);
+    importBtn.disabled = true;
+    try {
+      const r = await call(`/api/admin/assignments/${x.id}/grades`, { method: 'POST', form });
+      asgState.gradeNotes = [`Imported grades for ${r.students} student(s)${r.rubric ? ' and a grading rubric' : ''}. `
+        + 'Click "Rewrite all" below so the AI feedback follows them.'];
+      if (r.unknown_netids.length) asgState.gradeNotes.push(`Not on the roster (skipped): ${r.unknown_netids.join(', ')}`);
+      if (r.submitted_without_grades.length) asgState.gradeNotes.push(`Submitted but no grades found: ${r.submitted_without_grades.join(', ')}`);
+      await TAB_RENDERERS.assignments();
+    } catch (err) { toast(err.message, true); importBtn.disabled = false; }
+  } }, 'Import grades');
+  const rubric = el('textarea', { class: 'prompt', style: 'min-height:120px',
+    placeholder: 'Optional: points per section and partial-credit rules, e.g. "Stratified split 10: random split instead of stratified -5".' });
+  rubric.value = data.rubric || '';
+  const saveRubric = el('button', { type: 'button', class: 'small primary', onclick: async () => {
+    try { await call(`/api/admin/assignments/${x.id}/rubric`, { method: 'PUT', body: { text: rubric.value } }); toast('Rubric saved'); }
+    catch (err) { toast(err.message, true); }
+  } }, 'Save rubric');
+  return panel(`${x.title}: your grades (optional)`,
+    el('p', { class: 'muted small' }, 'Import the spreadsheet you graded with (CSV or Excel, any layout with a NetID column: '
+      + 'a score and notes per student, or one row per graded item; every Excel sheet is read). '
+      + 'The AI feedback then agrees with your grades: ✅ ⚠️ ❌ follow your deductions and it explains each one. '
+      + 'Your grades and notes are sent to the AI model but never shown to students, and the feedback doesn\'t mention scores. '
+      + 'Importing replaces the grades imported before for this homework.'),
+    el('div', { class: 'form-row' }, fileIn, importBtn),
+    asgState.gradeNotes.length ? el('ul', { class: 'warn', style: 'margin-top:10px' }, asgState.gradeNotes.map((n) => el('li', {}, n))) : null,
+    el('p', { class: 'small' }, data.graded_students ? `Grades on file for ${data.graded_students} student(s); see and edit each one with "View / edit" below.` : 'No grades imported yet.'),
+    el('h3', {}, 'Grading rubric (sent to the AI with every submission)'), rubric,
+    el('div', { style: 'margin-top:6px' }, saveRubric));
+}
+
 async function viewSubmission(id) {
   const box = $('#submission-viewer');
   box.replaceChildren(el('div', { class: 'muted' }, 'Loading…'));
@@ -487,6 +526,12 @@ async function viewSubmission(id) {
     refresh();
     const notebook = el('div', { class: 'nb' });
     renderCells(notebook, s.cells);
+    const grade = el('textarea', { class: 'prompt', style: 'min-height:90px', placeholder: 'No grades for this student. Optional: their score and what you took points off for.' });
+    grade.value = s.grade || '';
+    const saveGrade = el('button', { type: 'button', class: 'small primary', onclick: async () => {
+      try { await call(`/api/admin/submissions/${id}/grade`, { method: 'PUT', body: { text: grade.value } }); toast('Grade saved; rewrite the feedback to apply it'); }
+      catch (err) { toast(err.message, true); }
+    } }, 'Save grade');
     box.replaceChildren(el('section', { class: 'card panel', style: 'margin-top:14px' },
       el('h2', {}, `${s.name} (${s.student_no})${s.part ? ` — ${s.part}` : ''}`),
       el('div', { class: 'muted small' }, `${s.original_name}${s.submitted_at ? `, submitted ${formatLocal(s.submitted_at)}` : ''} · AI feedback: ${s.feedback_state}`),
@@ -498,6 +543,8 @@ async function viewSubmission(id) {
         } }, 'Save feedback'),
         el('button', { type: 'button', class: 'ghost', onclick: () => { asgState.viewing = null; box.replaceChildren(); TAB_RENDERERS.assignments(); } }, 'Close')),
       el('h3', {}, 'Preview'), preview,
+      el('h3', {}, 'Your grade for this student (all parts; sent to the AI, never shown to students)'), grade,
+      el('div', { style: 'margin-top:6px' }, saveGrade),
       el('h3', {}, 'Submitted notebook'), notebook));
     box.scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (err) {
