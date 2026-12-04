@@ -135,7 +135,7 @@ TAB_RENDERERS.students = async function renderStudents() {
     } catch (err) { toast(err.message, true); }
   };
   const bulkPanel = panel('Adjust budgets for everyone',
-    el('p', { class: 'muted small' }, 'A budget is the total each student can spend, in USD. Each question deducts its actual cost, and students can see what they have left. Python practice is free.'),
+    el('p', { class: 'muted small' }, 'A budget is the most each student can spend, in USD; each question deducts its actual cost. Whether students see their remaining budget is set under Settings (off by default). Python practice is free.'),
     el('div', { class: 'form-row' }, amount,
       el('button', { type: 'button', onclick: () => bulk('set') }, 'Set everyone to this amount'),
       el('button', { type: 'button', onclick: () => bulk('add') }, 'Add this amount to everyone')));
@@ -363,6 +363,7 @@ TAB_RENDERERS.settings = async function renderSettings() {
   const effortIn = el('select', {}, s.reasoning_choices.map((c) => el('option', { value: c, selected: c === s.reasoning_effort }, EFFORT_LABELS[c] || c)));
   const embedIn = el('input', { value: s.embedding_model, list: 'embedding-options', spellcheck: 'false' });
   const budgetIn = el('input', { type: 'number', min: '0', step: '0.5', value: s.default_budget_usd });
+  const showBudgetIn = el('input', { type: 'checkbox', checked: s.show_budget });
   const tokensIn = el('input', { type: 'number', min: '256', max: '32000', step: '256', value: s.max_output_tokens });
   const promptIn = el('textarea', { class: 'prompt' });
   promptIn.value = s.system_prompt;
@@ -398,7 +399,7 @@ TAB_RENDERERS.settings = async function renderSettings() {
     try {
       const r = await call('/api/admin/settings', { method: 'PUT', body: {
         course_name: courseIn.value, id_label: idLabelIn.value, model: modelIn.value, reasoning_effort: effortIn.value,
-        embedding_model: embedIn.value, default_budget_usd: parseFloat(budgetIn.value),
+        embedding_model: embedIn.value, default_budget_usd: parseFloat(budgetIn.value), show_budget: showBudgetIn.checked,
         max_output_tokens: parseInt(tokensIn.value, 10), system_prompt: promptIn.value,
       } });
       $('#course-title').textContent = r.course_name;
@@ -421,6 +422,7 @@ TAB_RENDERERS.settings = async function renderSettings() {
     el('div', { class: 'form-row' },
       el('label', {}, 'Default budget (USD, for students without their own)', budgetIn),
       el('label', {}, 'Maximum answer length (tokens)', tokensIn)),
+    el('label', { class: 'checkbox' }, showBudgetIn, ' Show students their remaining budget (when off, budgets still apply but students never see amounts)'),
     el('label', {}, 'System prompt (the AI TA\'s persona and rules; {course_name} is replaced with the course name)', promptIn),
     el('div', { class: 'form-row' },
       el('button', { type: 'button', class: 'ghost', onclick: () => {

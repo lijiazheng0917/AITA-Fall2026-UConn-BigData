@@ -9,7 +9,7 @@ Screenshots are in [`docs/screenshots/`](docs/screenshots/).
 **For students**
 - **Sign in** with name + student ID, checked against your roster. Name matching ignores case, spacing and word order ("Doe, Jane" = "Jane Doe"), and middle names are optional.
 - **Ask**: the AI retrieves relevant excerpts from the course materials before answering. Citations like [1] open the original excerpt. For homework it gives hints, not full solutions (editable in the system prompt).
-- **Budget**: each student has a dollar budget. Every question deducts its actual cost as reported by OpenRouter, and students see what's left.
+- **Budget**: each student has a dollar budget, and every question deducts its actual cost as reported by OpenRouter. By default students don't see the amount and only get a "usage limit reached" message if they run out. You can turn on a remaining-budget display in Settings.
 - **Feedback**: a feedback form, with an option to submit anonymously.
 - **Python practice**: a notebook-style editor that runs Python in the student's own browser ([Pyodide](https://pyodide.org)). It's free and puts no load on the server.
   - numpy, pandas, matplotlib, seaborn, scipy, scikit-learn, sympy, statsmodels and networkx are included.

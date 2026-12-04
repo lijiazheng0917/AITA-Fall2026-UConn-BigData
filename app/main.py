@@ -149,10 +149,13 @@ def me_payload(actor: Actor) -> dict[str, Any]:
     if actor.kind == "staff":
         return {"role": "staff", "name": "Course staff", "course_name": s.course_name, "unlimited": True}
     st = actor.student
-    return {
+    payload = {
         "role": "student", "name": st["name"], "student_no": st["student_no"],
-        "course_name": s.course_name, "unlimited": False, **student_quota(st, s),
+        "course_name": s.course_name, "unlimited": False, "budget_visible": s.show_budget,
     }
+    if s.show_budget:   # otherwise amounts never leave the server
+        payload.update(student_quota(st, s))
+    return payload
 
 
 def _material_path(name: str) -> Path:
@@ -417,10 +420,11 @@ async def _generate(
                 if actor.student is not None and cost > 0:
                     conn.execute("UPDATE students SET spent_usd = spent_usd + ? WHERE id = ?",
                                  (cost, actor.student["id"]))
-            if actor.student is not None:
+            current = settings_mod.load()
+            if actor.student is not None and current.show_budget:
                 refreshed = _load_student(actor.student["id"])
                 if refreshed:
-                    quota = student_quota(refreshed, settings_mod.load())
+                    quota = student_quota(refreshed, current)
         except Exception:
             log.exception("could not record the answer")
         ACTIVE.discard(actor.lock_key)
@@ -448,7 +452,7 @@ async def chat(body: ChatIn, request: Request):
     if not question:
         raise HTTPException(400, "The question is empty.")
     if actor.student is not None and student_quota(actor.student, s)["remaining_usd"] <= 0:
-        raise HTTPException(402, "You have used up your budget. Please contact your TA if you need more.")
+        raise HTTPException(402, "You've reached your usage limit. Please contact your TA if you need more.")
     if actor.lock_key in ACTIVE:
         raise HTTPException(429, "Your previous question is still being answered. Please wait.")
     ACTIVE.add(actor.lock_key)
@@ -863,6 +867,7 @@ class SettingsIn(BaseModel):
     reasoning_effort: str | None = None
     embedding_model: str | None = Field(default=None, max_length=200)
     default_budget_usd: float | None = Field(default=None, ge=0, le=10000)
+    show_budget: bool | None = None
     max_output_tokens: int | None = Field(default=None, ge=256, le=32000)
     system_prompt: str | None = Field(default=None, max_length=20000)
 

@@ -65,6 +65,11 @@ def add_student(c, name="Jane Doe", no="2024001", budget=None):
     assert r.status_code == 200, r.text
 
 
+def show_budget(c, on=True):
+    r = c.put("/api/admin/settings", json={"show_budget": on})
+    assert r.status_code == 200 and r.json()["show_budget"] is on
+
+
 def login_student(c, name="Jane Doe", no="2024001"):
     c.post("/api/logout")
     r = c.post("/api/login", json={"name": name, "student_no": no})
@@ -250,7 +255,8 @@ def test_student_login_chat_and_history(client):
 
     login_student(client, "jane doe", " A2024001 ")
     me = client.get("/api/me").json()
-    assert me["role"] == "student" and me["remaining_usd"] == 2
+    assert me["role"] == "student" and me["budget_visible"] is False
+    assert not {"budget_usd", "spent_usd", "remaining_usd"} & me.keys()   # hidden by default
     assert client.get("/api/admin/students").status_code == 401   # students can't reach admin APIs
 
     events = chat_events(client, "Which week is the midterm exam?")
@@ -259,7 +265,7 @@ def test_student_login_chat_and_history(client):
     assert meta["sources"][0]["source"] == "syllabus.md"
     assert any(e["type"] == "delta" for e in events)
     done = events[-1]
-    assert done["type"] == "done" and done["status"] == "ok" and done["quota"]["remaining_usd"] == 2
+    assert done["type"] == "done" and done["status"] == "ok" and done["quota"] is None
 
     convs = client.get("/api/conversations").json()
     assert len(convs) == 1 and convs[0]["title"].startswith("Which week")
@@ -286,7 +292,7 @@ def test_budget_exhausted_and_disabled(client):
     login_student(client, "Sam Lee", "2024005")
     r = client.post("/api/chat", json={"message": "hello"})
     assert r.status_code == 402
-    assert "budget" in r.json()["detail"]
+    assert "usage limit" in r.json()["detail"] and "$" not in r.json()["detail"]
 
     client.post("/api/logout")
     staff_login(client)
@@ -321,6 +327,7 @@ def test_cost_is_charged_to_the_student(client, monkeypatch):
     monkeypatch.setattr(llm, "get_model_info", fake_info)
 
     staff_login(client)
+    show_budget(client)
     add_student(client)
     status = upload_materials(client)
     assert status["semantic"] is True and status["embedding_model"]
@@ -357,6 +364,7 @@ def test_llm_error_is_reported_and_not_charged(client, monkeypatch):
     monkeypatch.setattr(llm, "stream_chat", failing_stream)
     monkeypatch.setattr(llm, "get_model_info", no_info)
     staff_login(client)
+    show_budget(client)
     add_student(client)
     login_student(client)
     done = chat_events(client, "hello")[-1]

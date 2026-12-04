@@ -114,7 +114,7 @@ def main() -> int:
             page.fill("#login-no", "2024001")
             page.click("#student-form button[type=submit]")
             expect(page.locator("#app-view")).to_be_visible()
-            expect(page.locator("#quota-text")).to_contain_text("$1.50 of $1.50")
+            expect(page.locator("#quota")).to_be_hidden()   # budgets are hidden from students by default
             expect(page.locator(".welcome")).to_be_visible()
             page.fill("#chat-input", "Which week is the midterm exam?")
             page.click("#send-btn")

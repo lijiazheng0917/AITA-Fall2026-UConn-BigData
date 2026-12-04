@@ -58,7 +58,7 @@ function showLogin(config) {
 function renderQuota() {
   const me = state.me;
   const box = $('#quota');
-  if (!me || me.unlimited) {
+  if (!me || me.unlimited || !me.budget_visible) {
     box.classList.add('hidden');
     return;
   }
