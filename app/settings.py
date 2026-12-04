@@ -10,7 +10,7 @@ REASONING_CHOICES = ("", "low", "medium", "high")   # "" = the model's own defau
 
 DEFAULTS: dict[str, str] = {
     "course_name": "My Course",
-    "model": "openai/gpt-6.1-terra",
+    "model": "deepseek/deepseek-v4.1-flash-1017",
     "reasoning_effort": "low",
     "embedding_model": "qwen/qwen3-embedding-8b",
     "default_budget_usd": "2",
