@@ -297,6 +297,8 @@ async function askInto(container, payload, { scroller = null, onSettled = () => 
   let conversationId = payload.conversation_id || null;
   let quota = null;
   let pending = false;
+  let settled = false;      // the final answer (with clickable citations) is on the page: no more partial redraws
+  const finish = (status, error) => { settled = true; finishAssistant(body, answer, sources, status, error); };
   try {
     const finished = await streamChat(payload, {
       onMeta: (s, id) => { sources = s; conversationId = conversationId || id; },
@@ -306,17 +308,18 @@ async function askInto(container, payload, { scroller = null, onSettled = () => 
         pending = true;
         requestAnimationFrame(() => {
           pending = false;
+          if (settled) return;  // the answer finished before this frame: don't overwrite it
           const stick = nearBottom();
           body.innerHTML = renderMarkdown(answer);
           if (stick) toBottom();
         });
       },
-      onDone: (ev) => { quota = ev.quota; finishAssistant(body, answer, sources, ev.status, ev.error); },
+      onDone: (ev) => { quota = ev.quota; finish(ev.status, ev.error); },
     });
-    if (!finished) finishAssistant(body, answer, sources, 'error', 'The connection dropped. Reload the page to see the full answer.');
+    if (!finished) finish('error', 'The connection dropped. Reload the page to see the full answer.');
     return { ok: finished, conversationId, quota };
   } catch (err) {
-    finishAssistant(body, answer, sources, 'error', err.status ? err.message : 'Network error. Please try again.');
+    finish('error', err.status ? err.message : 'Network error. Please try again.');
     return { ok: false, conversationId, quota, status: err.status };
   } finally {
     if (nearBottom()) toBottom();
