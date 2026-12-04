@@ -12,6 +12,10 @@ const Assignments = (() => {
   let epoch = 0;
   let onQuota = () => {};
   let fitList = () => {};          // fits the assignment list to the page again (see resizableList)
+  let ready = Promise.resolve();   // the list has loaded and the first assignment is open
+  let opening = 0;                 // the latest open(), so an earlier one that finishes late is ignored
+  // Where things are drawn, for citations to point at: part -> { section, feedback, cells: n -> row }, qno -> card
+  let places = { parts: new Map(), questions: new Map() };
 
   const NOTE_KIND = { '❌': ['err', 'Needs fixing'], '⚠️': ['warn', 'Partly right'], '💡': ['tip', 'Tip'] };
 
@@ -81,7 +85,9 @@ const Assignments = (() => {
     for (const c of part.cells) {
       const mine = notes.get(c.n) || [];
       if (c.type === 'markdown' && !mine.length) {
-        box.append(el('div', { class: 'anno-row' }, markdownCellNode(c)));
+        const row = el('div', { class: 'anno-row' }, markdownCellNode(c));
+        places.parts.get(part.part)?.cells.set(c.n, row);
+        box.append(row);
         continue;
       }
       // Code cells, and text cells the feedback talks about (e.g. an answer that was left empty).
@@ -90,6 +96,7 @@ const Assignments = (() => {
         dataset: { cell: c.n, part: part.part }, title: 'Click to ask the AI about this cell',
       }, c.type === 'markdown' ? markdownCellNode(c) : codeCellNode(c));
       if (mine.length) row.append(el('div', { class: 'anno-notes' }, mine.map(noteNode)));
+      places.parts.get(part.part)?.cells.set(c.n, row);
       row.addEventListener('click', () => {
         if (window.getSelection && String(window.getSelection())) return;      // selecting text to copy, not clicking
         setFocus({ part: part.part, cell: c.n, label: `cell ${c.n}`, code: firstLine(c.source) }, row);
@@ -111,18 +118,22 @@ const Assignments = (() => {
         feedback.append(el('p', { class: 'muted' }, 'AI feedback on your work will appear here once your TA releases it.'));
       }
       const notesCount = (part.annotations || []).length;
-      box.append(el('section', { class: 'card panel' },
+      const feedbackCard = el('div', { class: 'feedback-card' }, feedback);
+      const place = { feedback: feedbackCard, cells: new Map() };
+      places.parts.set(part.part, place);
+      place.section = el('section', { class: 'card panel' },
         el('div', { class: 'part-head' },
           el('h2', {}, title),
           el('span', { class: 'muted small' }, `Your submission${part.original_name ? ` (${part.original_name})` : ''}`),
           el('span', { class: 'spacer' }),
           practiceButton(`${title} (your submission)`, part.cells, `submission:${part.part}`)),
         el('h3', {}, 'AI feedback'),
-        el('div', { class: 'feedback-card' }, feedback),
+        feedbackCard,
         el('h3', {}, 'Your notebook'),
         notesCount ? el('p', { class: 'muted small', style: 'margin:0' },
           `The boxes beside the code point out where the feedback applies. Click any cell to ask the AI about it.`) : null,
-        annotatedNotebook(part)));
+        annotatedNotebook(part));
+      box.append(place.section);
     }
   }
 
@@ -157,6 +168,7 @@ const Assignments = (() => {
       }
       const card = el('section', { class: 'card panel q-card', title: 'Click to ask the AI about this question' },
         question, el('div', { class: 'feedback-card' }, answer));
+      places.questions.set(q.qno, card);
       card.addEventListener('click', () => {
         if (window.getSelection && String(window.getSelection())) return;
         setFocus({ qno: q.qno, label: `Q${q.qno}` }, card);
@@ -264,14 +276,19 @@ const Assignments = (() => {
   // ---------------------------------------------------------------- opening an assignment
 
   async function open(id) {
+    const mine = ++opening;
     main().replaceChildren(el('div', { class: 'muted' }, 'Loading…'));
+    let data;
     try {
-      current = await api(`/api/assignments/${id}`);
+      data = await api(`/api/assignments/${id}`);
     } catch (err) {
-      main().replaceChildren(el('p', { class: 'error' }, err.message));
+      if (mine === opening) main().replaceChildren(el('p', { class: 'error' }, err.message));
       return;
     }
+    if (mine !== opening) return;                 // another assignment was opened meanwhile
+    current = data;
     focus = null;
+    places = { parts: new Map(), questions: new Map() };
     renderList();
     main().replaceChildren(el('h1', { class: 'assignment-title' }, current.title));
     const notice = previewNotice(current);
@@ -292,16 +309,36 @@ const Assignments = (() => {
     onQuota = options.onQuota || onQuota;
     fitList = resizableList($('#assignments-view'), 'aita-list-w:assignments', 480);
     setupAssistant();
-    try {
-      list = await api('/api/assignments');
-    } catch (err) {
-      toast(err.message, true);
-      list = [];
-    }
-    renderList();
-    if (list.length) open((list.find((a) => a.id === options.openId) || list[0]).id);
-    else main().replaceChildren(el('p', { class: 'muted' }, 'Your TA hasn\'t posted any homework or exams here yet.'));
+    ready = (async () => {
+      try {
+        list = await api('/api/assignments');
+      } catch (err) {
+        toast(err.message, true);
+        list = [];
+      }
+      renderList();
+      if (list.length) await open((list.find((a) => a.id === options.openId) || list[0]).id);
+      else main().replaceChildren(el('p', { class: 'muted' }, 'Your TA hasn\'t posted any homework or exams here yet.'));
+    })();
+    return ready;
   }
 
-  return { start, open };
+  /** Show what a citation points at ({ id, part, cell | feedback | qno }): the assignment, and in it the cell of the
+      student's notebook, the feedback, or the exam question. */
+  async function reveal(link) {
+    await ready;
+    if (!current || current.id !== link.id) await open(link.id);
+    if (!current || current.id !== link.id) return;            // couldn't open it (shown on the page)
+    let node = null;
+    if (link.qno != null) node = places.questions.get(link.qno);
+    else {
+      const part = places.parts.get(link.part) || places.parts.values().next().value;
+      if (part) node = (link.cell && part.cells.get(link.cell)) || (link.feedback && part.feedback) || part.section;
+    }
+    if (!node) return;
+    node.scrollIntoView({ block: link.cell || link.qno != null ? 'center' : 'start', behavior: 'smooth' });
+    flashTarget(node);
+  }
+
+  return { start, open, reveal };
 })();

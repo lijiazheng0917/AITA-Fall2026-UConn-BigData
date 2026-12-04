@@ -185,8 +185,8 @@ function linkCitations(container, sources, onClick) {
       frag.append(text.slice(last, m.index));
       for (const n of nums) {
         used.add(n);
-        const slide = byN.get(n).slide;
-        const title = slide ? `${slide.title}, slide ${slide.page}${slideOpener ? ' (opens in Lectures)' : ''}` : 'Show source';
+        const s = byN.get(n);
+        const title = s.link && linkOpener ? `${sourceLabel(s)} (opens in ${PLACE[s.link.type]})` : sourceLabel(s);
         frag.append(el('sup', { class: 'cite', title, onclick: (ev) => onClick(n, ev) }, `[${n}]`));
       }
       last = m.index + m[0].length;
@@ -197,51 +197,101 @@ function linkCitations(container, sources, onClick) {
   return used;
 }
 
-/* A source that is a lecture slide opens in "Lectures" when it's clicked: the student page says how (app.js).
-   Without that (the admin page) it opens the slide's picture in a new tab. */
-let slideOpener = null;
-function setSlideOpener(fn) { slideOpener = fn; }
+/* A source with a place on the site (`link`) opens there when it's clicked: a lecture slide in Lectures, cells of a
+   course notebook or of the student's own notebook in Python practice, their homework, its feedback or an exam
+   question in Assignments. The student page says how (app.js). Without that (the admin page), a slide opens its
+   picture in a new tab and anything else shows its excerpt. */
+let linkOpener = null;
+function setLinkOpener(fn) { linkOpener = fn; }
+const PLACE = { slide: 'Lectures', notebook: 'Python practice', practice: 'Python practice', assignment: 'Assignments' };
+
+/** A short description of a source, e.g. "DL CNN, slide 9" or "Homework 3 — your submission, hw3-1.ipynb, cell 2". */
+function sourceLabel(s) {
+  const link = s.link || {};
+  if (link.type === 'slide') return `${link.title}, slide ${link.page}`;
+  if (link.type === 'notebook') return `${link.title}, ${s.location}`;
+  return `${s.source}, ${s.location}`;
+}
+
+const citeNums = (ns) => ns.map((n) => `[${n}]`).join(' ');
 
 /** A cited slide as a card with its picture; `ns` are the citation numbers that point at it. */
-function slideCard(slide, ns) {
-  const label = `${slide.title}, slide ${slide.page}`;
-  const url = `/api/slides/${slide.deck}/${slide.page}.jpg`;
+function slideCard(link, ns) {
+  const url = `/api/slides/${link.deck}/${link.page}.jpg`;
   const parts = [
     el('img', { src: url, alt: '', loading: 'lazy', decoding: 'async' }),
     el('span', { class: 'slide-card-text' },
-      el('span', { class: 'slide-card-title' }, slide.title),
-      el('span', { class: 'slide-card-nums' }, ns.map((n) => `[${n}]`).join(' ')),
-      el('span', { class: 'slide-card-page' }, `Slide ${slide.page}`),
-      el('span', { class: 'slide-card-open' }, slideOpener ? 'Open →' : 'Open ↗')),
+      el('span', { class: 'slide-card-title' }, link.title),
+      el('span', { class: 'slide-card-nums' }, citeNums(ns)),
+      el('span', { class: 'slide-card-page' }, `Slide ${link.page}`),
+      el('span', { class: 'slide-card-open' }, linkOpener ? 'Open →' : 'Open ↗')),
   ];
   const common = { class: 'slide-card', dataset: { ns: ns.join(' ') } };
-  if (!slideOpener) return el('a', { ...common, href: url, target: '_blank', rel: 'noopener', title: label }, ...parts);
+  const label = `${link.title}, slide ${link.page}`;
+  if (!linkOpener) return el('a', { ...common, href: url, target: '_blank', rel: 'noopener', title: label }, ...parts);
   return el('button', {
     ...common, type: 'button', title: `Open ${label} in Lectures`,
-    onclick: (ev) => slideOpener(slide, ev.currentTarget),
+    onclick: (ev) => linkOpener(link, ev.currentTarget),
   }, ...parts);
 }
 
+/** The icon, name and "where in it" of a source shown as a row. */
+function rowParts(s, ns) {
+  const link = s.link || {};
+  const icon = link.type === 'assignment' ? (link.feedback ? '💬' : '📝')
+    : link.type === 'notebook' || link.type === 'practice' || /\.ipynb$|^Your notebook/i.test(s.source) ? '📓' : '📄';
+  let name = link.type === 'notebook' ? link.title : s.source;
+  let where = s.location;
+  if (link.type === 'assignment' && s.source.startsWith(`${link.title} — `)) {
+    // "Homework 3 — your submission": what it is first (it's what matters in a narrow panel), then which homework
+    const what = s.source.slice(link.title.length + 3);
+    name = what.charAt(0).toUpperCase() + what.slice(1);
+    where = `${link.title} · ${s.location}`;
+  }
+  return [
+    el('span', { class: 'source-icon', 'aria-hidden': 'true' }, icon),
+    el('span', { class: 'source-text' }, el('span', { class: 'source-name' }, name), el('span', { class: 'source-where' }, where)),
+    el('span', { class: 'source-nums' }, citeNums(ns)),
+  ];
+}
+
+/** A cited source that has a place on the site: a row that opens it there. */
+function linkRow(s, ns) {
+  const place = PLACE[s.link.type];
+  return el('button', {
+    type: 'button', class: 'source-row', dataset: { ns: ns.join(' ') }, title: `Open ${sourceLabel(s)} in ${place}`,
+    onclick: (ev) => linkOpener(s.link, ev.currentTarget),
+  }, ...rowParts(s, ns), el('span', { class: 'source-open' }, el('span', { class: 'source-place' }, place), ' →'));
+}
+
+/** A cited source with nowhere to open it (e.g. a course Markdown file): a row that shows its excerpt, formatted. */
+function excerptRow(s, ns) {
+  const body = el('div', { class: 'source-excerpt md' });
+  body.innerHTML = renderMarkdown(s.snippet || '');
+  enhanceCode(body);
+  return el('details', { class: 'source', dataset: { ns: ns.join(' ') } },
+    el('summary', { class: 'source-row' }, ...rowParts(s, ns), el('span', { class: 'source-open source-toggle' })),
+    body);
+}
+
 /** The "Sources" list under an answer (only sources the answer actually cited). Lecture slides are cards with the
-    slide's picture (one per slide, even when several excerpts of it were cited); other sources show their excerpt. */
+    slide's picture; other sources are rows that open their place on the site, or show their excerpt. A place cited
+    through several excerpts (a slide in two pieces, say) is shown once, with all its numbers. */
 function renderSources(sources, used) {
   const cited = sources.filter((s) => used.has(s.n));
   if (!cited.length) return null;
+  const groups = new Map();
+  for (const s of cited) {
+    const opens = s.link && (linkOpener || s.link.type === 'slide');
+    const key = opens ? JSON.stringify(s.link) : `n${s.n}`;
+    if (!groups.has(key)) groups.set(key, { s, ns: [], opens });
+    groups.get(key).ns.push(s.n);
+  }
+  const all = [...groups.values()];
+  const slides = all.filter((g) => g.opens && g.s.link.type === 'slide');
   const box = el('div', { class: 'sources' }, el('div', { class: 'sources-title' }, 'Sources'));
-  const slides = new Map();
-  for (const s of cited.filter((c) => c.slide)) {
-    const key = `${s.slide.deck}/${s.slide.page}`;
-    if (!slides.has(key)) slides.set(key, { slide: s.slide, ns: [] });
-    slides.get(key).ns.push(s.n);
-  }
-  if (slides.size) {
-    box.append(el('div', { class: 'slide-cards' }, [...slides.values()].map(({ slide, ns }) => slideCard(slide, ns))));
-  }
-  for (const s of cited.filter((c) => !c.slide)) {
-    box.append(el('details', { class: 'source', dataset: { n: s.n } },
-      el('summary', {}, `[${s.n}] ${s.source} · ${s.location}`),
-      el('div', { class: 'snippet' }, s.snippet)));
-  }
+  if (slides.length) box.append(el('div', { class: 'slide-cards' }, slides.map((g) => slideCard(g.s.link, g.ns))));
+  for (const g of all.filter((x) => !slides.includes(x))) box.append(g.opens ? linkRow(g.s, g.ns) : excerptRow(g.s, g.ns));
   return box;
 }
 
@@ -252,9 +302,9 @@ function renderAnswer(body, text, sources) {
   const box = body.parentElement;
   box.querySelector('.sources')?.remove();
   const used = linkCitations(body, sources || [], (n, ev) => {
-    const slide = (sources || []).find((s) => s.n === n)?.slide;
-    if (slide && slideOpener) { slideOpener(slide, ev.currentTarget); return; }
-    const item = box.querySelector(`.source[data-n="${n}"], .slide-card[data-ns~="${n}"]`);
+    const link = (sources || []).find((s) => s.n === n)?.link;
+    if (link && linkOpener) { linkOpener(link, ev.currentTarget); return; }
+    const item = box.querySelector(`.sources [data-ns~="${n}"]`);
     if (!item) return;
     if (item.tagName === 'DETAILS') item.open = true;
     item.classList.add('flash');
@@ -471,6 +521,14 @@ function dragHandle(handle, axis, onMove, onDone, onReset) {
     handle.addEventListener('pointercancel', stop);
   });
   handle.addEventListener('dblclick', () => { onReset(); onDone(); });
+}
+
+/** Briefly highlight what the page just brought into view, e.g. the cell a citation points at. */
+function flashTarget(node) {
+  node.classList.remove('flash-target');
+  void node.offsetWidth;                           // restart the highlight if it's still running
+  node.classList.add('flash-target');
+  setTimeout(() => node.classList.remove('flash-target'), 1800);
 }
 
 /** Widths of a grid's columns in px ([] if it isn't laid out as a grid at this window size). */

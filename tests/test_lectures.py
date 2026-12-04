@@ -151,33 +151,52 @@ def test_question_about_a_slide_pins_that_page(client, with_model):
     assert conv["title"].startswith("intro p.2: Why")
 
 
-def test_sources_from_a_deck_point_at_their_slide(client, with_model):
-    """A source that is a page of a lecture deck carries its slide, so the page can show it and open it in Lectures.
-    It's worked out when sources are sent (not stored), so a reopened conversation gets it too."""
+def test_course_material_sources_link_to_lectures_and_practice(client, with_model):
+    """A course material source says where it is on the site: a lecture slide (opens in Lectures) or cells of a
+    course notebook (opens in Python practice). Worked out when sources are sent, not stored, so a reopened
+    conversation gets it too."""
     staff_login(client)
     upload_zip(client)
     add_student(client)
     login_student(client)
     deck = client.get("/api/lectures").json()[0]
+    slide = {"type": "slide", "deck": deck["hash"], "page": 2, "title": "intro"}
     meta = chat_events_focus(client, "Why the largest value?", "CSE/Week-01/intro.pdf", 2)[0]
-    assert meta["sources"][0]["slide"] == {"deck": deck["hash"], "page": 2, "title": "intro"}
-    assert all("slide" not in s for s in meta["sources"] if not s["source"].endswith(".pdf"))
+    assert meta["sources"][0]["link"] == slide
 
     conv = client.get("/api/conversations").json()[0]
     answer = client.get(f"/api/conversations/{conv['id']}").json()["messages"][-1]
-    assert answer["sources"][0]["slide"] == {"deck": deck["hash"], "page": 2, "title": "intro"}
+    assert answer["sources"][0]["link"] == slide
     from app import db
     with db.get_conn() as conn:
         stored = conn.execute("SELECT sources FROM messages WHERE role = 'assistant'").fetchone()["sources"]
-    assert '"slide"' not in stored
+    assert '"link"' not in stored
 
-    from app.main import _with_slides
-    assert _with_slides([{"n": 1, "source": "CSE/Week-01/intro.pdf", "location": "page 1 (2/2)"}])[0]["slide"]["page"] == 1
-    assert all("slide" not in s for s in _with_slides([
-        {"n": 1, "source": "CSE/Week-01/intro.pdf", "location": "page 3"},     # past the deck's last slide
-        {"n": 2, "source": "CSE/Week-01/old.pdf", "location": "page 1"},       # not (or no longer) a deck
-        {"n": 3, "source": "escape.md", "location": "text"},
-    ]))
+    # a course notebook's cells are numbered as Python practice shows them, which leaves out raw cells
+    from app import config
+    from app.main import _with_links
+    (config.MATERIALS_DIR / "CSE" / "bc.ipynb").write_text(json.dumps({
+        "nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": [
+            {"cell_type": "markdown", "metadata": {}, "source": "# Broadcasting"},
+            {"cell_type": "raw", "metadata": {}, "source": "raw text"},
+            {"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [], "source": "a + b"}]}))
+    links = [s.get("link") for s in _with_links([
+        {"n": 1, "source": "CSE/Week-09/rnn.ipynb", "location": "cell 1"},
+        {"n": 2, "source": "CSE/bc.ipynb", "location": "cell 3 (Broadcasting) (cont. 1)"},
+        {"n": 3, "source": "CSE/Week-01/intro.pdf", "location": "page 1 (2/2)"},
+        {"n": 4, "source": "CSE/Week-01/intro.pdf", "location": "page 3"},      # past the deck's last slide
+        {"n": 5, "source": "CSE/Week-01/old.pdf", "location": "page 1"},       # not (or no longer) a deck
+        {"n": 6, "source": "CSE/gone.ipynb", "location": "cell 2"},            # not (or no longer) a material
+        {"n": 7, "source": "escape.md", "location": "text"},                   # nowhere to open it
+    ])]
+    assert links[:3] == [
+        {"type": "notebook", "path": "CSE/Week-09/rnn.ipynb", "title": "rnn", "cell": 1},
+        {"type": "notebook", "path": "CSE/bc.ipynb", "title": "Broadcasting", "cell": 2},
+        {**slide, "page": 1},
+    ]
+    assert links[3:] == [None] * 4
+    kept = {"type": "assignment", "id": 1, "title": "Homework 1", "part": None, "cell": 4}
+    assert _with_links([{"n": 1, "source": "x.ipynb", "location": "cell 9", "link": kept}])[0]["link"] == kept
 
 
 def chat_events_focus(c, message, source, page):

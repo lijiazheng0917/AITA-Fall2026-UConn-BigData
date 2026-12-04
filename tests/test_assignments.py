@@ -169,10 +169,13 @@ def test_students_see_own_work_or_only_the_handout(client, fake_model):
     status, events = chat(client, "Is my forest right?", assignment={"id": aid, "part": "hw3-1.ipynb"})
     assert status == 200 and events[-1]["status"] == "ok"
     assert [s["source"] for s in events[0]["sources"][:2]] == ["Homework 3 — your submission", "Homework 3 — AI feedback"]
+    here = {"type": "assignment", "id": aid, "title": "Homework 3", "part": "hw3-1.ipynb"}
+    assert [s["link"] for s in events[0]["sources"][:2]] == [here, {**here, "feedback": True}]
     assert "their own submitted work for Homework 3" in fake_model[-1]
     # Asking about one cell: that cell and the comment beside it come first.
     status, events = chat(client, "Why only a warning?", assignment={"id": aid, "part": "hw3-1.ipynb", "cell": 2})
     assert status == 200 and events[0]["sources"][0]["location"] == "hw3-1.ipynb, cell 2"
+    assert events[0]["sources"][0]["link"] == {**here, "cell": 2}
     assert "Use 100 trees here." in fake_model[-1] and "asking about cell 2" in fake_model[-1]
 
     login_student(client, "Lilian Late", "llate2")
@@ -225,6 +228,7 @@ def test_exam_questions_answers_and_release(client, fake_model):
     assert [q["answer"] for q in view["questions"]] == ["**Answer:** x1 = [1]\n**Explanation:** split at index 1.", "**Answer:** 2.5"]
     status, events = chat(client, "why is x1 [1]?", assignment={"id": aid, "qno": 1})
     assert status == 200 and events[0]["sources"][0]["source"] == "Midterm — Q1"
+    assert [s["link"] for s in events[0]["sources"][:2]] == [{"type": "assignment", "id": aid, "title": "Midterm", "qno": 1}] * 2
 
 
 def test_long_outputs_never_hide_later_cells():
@@ -404,6 +408,13 @@ def test_chat_brings_in_the_students_own_homework(client, fake_model):
     login_student(client, "Jane Doe", "jdoe1")
     assert own_sources("Is my RandomForestClassifier code right?")[0] == "Homework 3 — your submission"
     assert "student's own homework" in fake_model[-1]
+    status, events = chat(client, "Is my RandomForestClassifier code right?")
+    work = next(s for s in events[0]["sources"] if s["source"] == "Homework 3 — your submission")
+    assert work["link"] == {"type": "assignment", "id": aid, "title": "Homework 3",
+                            "part": work["location"].split(",")[0], "cell": int(work["location"].split()[-1].split("–")[0])}
+    status, events = chat(client, "What did I do wrong in homework 3?")
+    feedback = next(s for s in events[0]["sources"] if s["source"] == "Homework 3 — AI feedback on your work")
+    assert feedback["link"] == {"type": "assignment", "id": aid, "title": "Homework 3", "part": feedback["location"], "feedback": True}
     assert own_sources("What did I do wrong in homework 3?")[:2] == ["Homework 3 — AI feedback on your work"] * 2
     assert own_sources("Why did I lose points?") == ["Homework 3 — AI feedback on your work"] * 2   # each part's summary
     assert own_sources("When is the midterm?") == []                                             # unrelated: nothing

@@ -251,10 +251,7 @@ const Lectures = (() => {
     if (!deck) { toast('That lecture is no longer in the course materials.', true); return; }
     if (current && current.hash === hash) show(pageNum, { keepChat });
     else openDeck(deck, pageNum, { keepChat });
-    const stage = $('#slide-img').closest('.slide-stage');
-    stage.classList.remove('flash');
-    void stage.offsetWidth;                         // restart the highlight if it's still running
-    stage.classList.add('flash');
+    flashTarget($('#slide-img').closest('.slide-stage'));
   }
 
   return { start, openSlide };

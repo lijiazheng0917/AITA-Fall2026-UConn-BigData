@@ -421,20 +421,51 @@ async def list_conversations(request: Request):
     return [dict(r) for r in rows]
 
 
-PDF_PAGE = re.compile(r"page (\d+)\b")   # how a PDF excerpt's location reads: "page 12", or "page 12 (2/3)"
+PDF_PAGE = re.compile(r"page (\d+)\b")       # a PDF excerpt's location: "page 12", or "page 12 (2/3)"
+NOTEBOOK_CELL = re.compile(r"cells? (\d+)")    # a notebook excerpt's: "cell 5", or "cells 27–31 (Broadcasting)"
 
 
-def _with_slides(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Mark each source that is a page of a lecture deck with that slide, so the page can show it and open it in
-    Lectures. Worked out when sources are sent, not stored, so old answers point at the decks as they are now."""
+@functools.lru_cache(maxsize=128)
+def _notebook_outline(path: str, mtime_ns: int) -> tuple[str, tuple[int, ...]]:
+    """A course notebook's title (as Python practice shows it), and for each of its cells, numbered as the index
+    numbers them, its number in Python practice, which leaves out raw cells."""
+    nb = json.loads(Path(path).read_text(encoding="utf-8"))
+    shown, numbers = 0, []
+    for cell in notebook_cells(nb):
+        if cell.get("cell_type") in ("markdown", "code"):
+            shown += 1
+        numbers.append(max(shown, 1))
+    return notebook_title(nb, Path(path).stem), tuple(numbers)
+
+
+def _material_link(item: dict[str, Any], decks: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
+    """Where a course material excerpt is on the site: a lecture slide, or cells of a course notebook."""
+    source, location = item.get("source") or "", item.get("location") or ""
+    deck, page = decks.get(source), PDF_PAGE.match(location)
+    if deck and page and 1 <= int(page.group(1)) <= deck["pages"]:
+        return {"type": "slide", "deck": deck["hash"], "page": int(page.group(1)), "title": deck["title"]}
+    cell = NOTEBOOK_CELL.match(location)
+    if cell and source.lower().endswith(".ipynb"):
+        try:
+            path = _material_path(source)
+            title, numbers = _notebook_outline(str(path), path.stat().st_mtime_ns)
+        except Exception:
+            return None                     # not (or no longer) a course notebook
+        n = int(cell.group(1))
+        if 1 <= n <= len(numbers):
+            return {"type": "notebook", "path": source, "title": title, "cell": numbers[n - 1]}
+    return None
+
+
+def _with_links(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Sources as sent to the page, each with where it is on the site when it has a place there. The student's own
+    work and notebooks are linked when they're cited; course materials are linked here, when sent, so earlier
+    answers point at the materials as they are now."""
     decks = {d["path"]: d for d in index_manager.meta.get("decks", [])}
     out = []
     for item in sources:
-        deck = decks.get(item.get("source"))
-        page = PDF_PAGE.match(item.get("location") or "")
-        if deck and page and 1 <= int(page.group(1)) <= deck["pages"]:
-            item = {**item, "slide": {"deck": deck["hash"], "page": int(page.group(1)), "title": deck["title"]}}
-        out.append(item)
+        link = item.get("link") or _material_link(item, decks)
+        out.append({**item, "link": link} if link else item)
     return out
 
 
@@ -446,7 +477,7 @@ def _messages_payload(conn: sqlite3.Connection, conv_id: int, admin: bool = Fals
     for r in rows:
         item = {
             "role": r["role"], "content": r["content"], "status": r["status"],
-            "sources": _with_slides(json.loads(r["sources"])) if r["sources"] else [], "created_at": r["created_at"],
+            "sources": _with_links(json.loads(r["sources"])) if r["sources"] else [], "created_at": r["created_at"],
         }
         if admin:
             item.update(cost_usd=r["cost_usd"], model=r["model"],
@@ -490,6 +521,8 @@ class AttachmentIn(BaseModel):
 class CodeContext(BaseModel):
     """Python practice: the notebook cell the student is asking about, and the rest of the notebook's code."""
     notebook: str = Field(default="", max_length=200)
+    notebook_id: int | None = None                             # a saved notebook's id (None if not saved yet)
+    notebook_source: str | None = Field(default=None, max_length=300)   # what it was opened from, e.g. "course:x.ipynb"
     cell: int | None = Field(default=None, ge=1, le=100000)   # the selected cell's position in the notebook
     code: str = Field(default="", max_length=20000)
     output: str = Field(default="", max_length=6000)
@@ -544,7 +577,7 @@ async def _generate(
     error: str | None = None
     model_info: dict[str, Any] | None = None
     try:
-        await queue.put({"type": "meta", "conversation_id": conv_id, "sources": _with_slides(sources)})
+        await queue.put({"type": "meta", "conversation_id": conv_id, "sources": _with_links(sources)})
         if not config.OPENROUTER_API_KEY:
             async for piece in _mock_answer(sources):
                 parts.append(piece)
@@ -638,7 +671,8 @@ def _code_context(ctx: CodeContext) -> tuple[list[Hit], str, str]:
         text = f"```python\n{ctx.code.strip()}\n```"
         if ctx.output.strip():
             text += f"\nOutput:\n```\n{ctx.output.strip()}\n```"
-        hits.append(Hit(f"Your notebook: {nb}", where, text, 1.0))
+        link = {"type": "practice", "id": ctx.notebook_id, "source": ctx.notebook_source, "title": nb, "cell": ctx.cell}
+        hits.append(Hit(f"Your notebook: {nb}", where, text, 1.0, link if ctx.cell else None))
     if ctx.others.strip():
         hits.append(Hit(f"Your notebook: {nb}", "its other code cells" if hits else "its code", ctx.others.strip(), 1.0))
     if ctx.code.strip():
@@ -738,7 +772,7 @@ async def chat(body: ChatIn, request: Request):
             *({"type": "image_url", "image_url": {"url": url}} for url in attached.images),
         ]})
         sources = [
-            {"n": i, "source": h.source, "location": h.location, "snippet": h.text[:800]}
+            {"n": i, "source": h.source, "location": h.location, "snippet": h.text[:800], **({"link": h.link} if h.link else {})}
             for i, h in enumerate(hits, start=1)
         ]
     except BaseException:
@@ -1059,14 +1093,16 @@ def _assignment_context(actor: Actor, focus: AssignmentFocus) -> tuple[list[Hit]
                 qs = [q for q in qs if q["qno"] == focus.qno]
             hits = []
             for q in qs[:3]:
-                hits.append(Hit(f"{a['title']} — Q{q['qno']}", "question", q["question"], 1.0))
+                link = {"type": "assignment", "id": a["id"], "title": a["title"], "qno": q["qno"]}
+                hits.append(Hit(f"{a['title']} — Q{q['qno']}", "question", q["question"], 1.0, link))
                 if q["answer"]:
-                    hits.append(Hit(f"{a['title']} — Q{q['qno']}", "model answer", q["answer"], 1.0))
+                    hits.append(Hit(f"{a['title']} — Q{q['qno']}", "model answer", q["answer"], 1.0, link))
             note = (f"(The student is asking about the {a['title']}, which is over. The question and its model answer are the "
                     "first excerpts; explain freely.)")
             return hits, note, a["title"]
         if actor.student is None:      # course staff testing
-            hits = [Hit(f"{a['title']} — handout", f["name"], notebook_model_text(assignments.load_notebook(f["stored"]), limit=8000), 1.0)
+            hits = [Hit(f"{a['title']} — handout", f["name"], notebook_model_text(assignments.load_notebook(f["stored"]), limit=8000), 1.0,
+                        {"type": "assignment", "id": a["id"], "title": a["title"]})
                     for f in assignments.files(a["id"], "handout") if f["name"].lower().endswith(".ipynb")][:2]
             return hits, f"(A member of the course staff is asking about {a['title']}.)", a["title"]
         subs = conn.execute("SELECT * FROM submissions WHERE assignment_id = ? AND student_id = ? ORDER BY part",
@@ -1086,13 +1122,16 @@ def _assignment_context(actor: Actor, focus: AssignmentFocus) -> tuple[list[Hit]
             notes = [x for x in json.loads(subs[0]["annotations"] or "[]") if x.get("n") == focus.cell]
             if notes:
                 piece += "\n\nComments shown beside this cell:\n" + "\n".join(f"{x['mark']} {x['text']}" for x in notes)
-            hits.append(Hit(f"{a['title']} — your submission", f"{subs[0]['part'] or 'notebook'}, cell {focus.cell}", piece, 1.0))
+            hits.append(Hit(f"{a['title']} — your submission", f"{subs[0]['part'] or 'notebook'}, cell {focus.cell}", piece, 1.0,
+                            {"type": "assignment", "id": a["id"], "title": a["title"], "part": subs[0]["part"], "cell": focus.cell}))
             cell_note = f" They are asking about cell {focus.cell} of their notebook, excerpt [1]."
     for sub in subs[:2]:
+        link = {"type": "assignment", "id": a["id"], "title": a["title"], "part": sub["part"]}
         hits.append(Hit(f"{a['title']} — your submission", sub["part"] or "notebook",
-                        notebook_model_text(assignments.load_notebook(sub["stored"]), limit=8000), 1.0))
+                        notebook_model_text(assignments.load_notebook(sub["stored"]), limit=8000), 1.0, link))
         if sub["feedback"]:
-            hits.append(Hit(f"{a['title']} — AI feedback", sub["part"] or "notebook", sub["feedback"], 1.0))
+            hits.append(Hit(f"{a['title']} — AI feedback", sub["part"] or "notebook", sub["feedback"], 1.0,
+                            {**link, "feedback": True}))
     note = (f"(The student is asking about their own submitted work for {a['title']} and the feedback on it, shown as the "
             "first excerpts." + cell_note + " The assignment is closed and they have submitted, so you may explain the "
             "correct approach in full.")

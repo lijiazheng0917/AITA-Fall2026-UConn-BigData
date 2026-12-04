@@ -133,7 +133,16 @@ def main() -> int:
             answer = page.locator("#asg-chat .msg.assistant .md").last
             expect(answer).to_contain_text("Demo mode", timeout=15000)
             expect(answer).to_contain_text("hw3-1.ipynb, cell 2")                       # that cell was sent first
+            expect(page.locator("#asg-ask")).to_be_enabled(timeout=15000)               # finished, sources shown
             shot("22-student-submitted")
+            # its sources open their place on this page: the cell, and the feedback; the chat stays
+            asg_sources = page.locator("#asg-chat .msg.assistant").last.locator(".sources")
+            page.locator("#assignment-main").evaluate("m => m.scrollTo(0, m.scrollHeight)")
+            asg_sources.locator("button.source-row", has_text="cell 2").click()
+            expect(row).to_have_class(re.compile(r"\bflash-target\b"))
+            asg_sources.locator("button.source-row", has_text="AI feedback").click()
+            expect(page.locator(".feedback-card").first).to_have_class(re.compile(r"\bflash-target\b"))
+            expect(page.locator("#asg-chat .msg.assistant")).to_have_count(1)
             page.locator(".deck-item", has_text="Midterm").click()
             expect(page.locator(".q-card").first).to_contain_text("x1 = [1]")
             expect(page.locator(".q-card").nth(1)).to_contain_text("will appear here")
@@ -141,6 +150,24 @@ def main() -> int:
             page.locator(".q-card").first.click()
             expect(page.locator("#asg-context")).to_contain_text("Q1")
             expect(page.locator("#asg-chat .msg")).to_have_count(0)                      # a new assignment, a new chat
+            page.fill("#asg-input", "Why is x1 [1]?")
+            page.click("#asg-ask")
+            expect(page.locator("#asg-ask")).to_be_enabled(timeout=15000)
+            page.locator("#asg-chat .msg.assistant").last.locator("button.source-row", has_text="Q1").click()
+            expect(page.locator(".q-card").first).to_have_class(re.compile(r"\bflash-target\b"))
+
+            # ---- on "Ask", her own homework cited in an answer opens in Assignments, at that cell
+            page.click(".tabs button[data-view=chat]")
+            page.fill("#chat-input", "Is my RandomForestClassifier code right?")
+            page.click("#send-btn")
+            expect(page.locator("#send-btn")).to_be_enabled(timeout=15000)
+            own = page.locator("#messages .msg.assistant").last.locator("button.source-row", has_text="your submission").first
+            expect(own).to_contain_text("Assignments")
+            shot("25-sources-own-homework")
+            own.click()
+            expect(page.locator("#assignments-view")).to_be_visible()
+            expect(page.locator(".deck-item.active")).to_contain_text("Homework 3")
+            expect(page.locator(".anno-row.flash-target")).to_have_count(1)
 
             # ---- her own page: homework and score, what she has spent, her password
             page.click("#user-name")

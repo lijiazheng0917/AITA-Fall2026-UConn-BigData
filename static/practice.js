@@ -541,14 +541,15 @@ const Practice = (() => {
     $('#nb-delete').classList.toggle('hidden', !doc.id || isCourseCopy(doc));
   }
 
-  /** Put a notebook on the page. `d`: { id, title, source, dataFiles, unsupported }. */
-  function showDoc(d, list) {
+  /** Put a notebook on the page. `d`: { id, title, source, dataFiles, unsupported }. `keepChat`: opened by
+      following a citation in the AI panel, so the answer stays beside it. */
+  function showDoc(d, list, { keepChat = false } = {}) {
     const another = !doc || doc !== d;
     doc = d;
     filling = true;
     try { setCells(list); } finally { filling = false; }
     dirty = false;
-    if (another) aiReset();                          // a different notebook: a fresh chat beside it
+    if (another && !keepChat) aiReset();             // a different notebook: a fresh chat beside it
     selectCell(cells.find((c) => c.type === 'code') || cells[0]);
     showDocControls();
     showBanner(d.unsupported || []);
@@ -574,20 +575,20 @@ const Practice = (() => {
     remember();
   }
 
-  async function openSaved(id) {
+  async function openSaved(id, options = {}) {
     const n = await api(`/api/practice/notebooks/${id}`);
     const original = isCourseCopy(n) ? course.find((c) => `course:${c.name}` === n.source) : null;
     showDoc({ id: n.id, title: n.title, source: n.source, dataFiles: n.data_files || [],
-      unsupported: original ? original.unsupported : [] }, n.cells);
+      unsupported: original ? original.unsupported : [] }, n.cells, options);
     await loadDataFiles(n.data_files || []);
   }
 
-  async function openCourse(name) {
+  async function openCourse(name, options = {}) {
     const copy = mine.find((n) => n.source === `course:${name}`);
-    if (copy) return openSaved(copy.id);
+    if (copy) return openSaved(copy.id, options);
     const nb = await api(`/api/notebooks/${encodeURIComponent(name)}`);
     showDoc({ id: null, title: courseLabel({ name, title: nb.title }), source: `course:${name}`, dataFiles: [],
-      unsupported: nb.unsupported || [] }, nb.cells);
+      unsupported: nb.unsupported || [] }, nb.cells, options);
   }
 
   function untitledName() {
@@ -787,6 +788,8 @@ const Practice = (() => {
     if (output.length > 4000) output = `${output.slice(0, 1500)}\n…\n${output.slice(-2400)}`;
     return {
       notebook: (doc && doc.title) || 'Untitled',
+      notebook_id: (doc && doc.id) || null,
+      notebook_source: (doc && doc.source) || null,
       cell: cell ? cells.indexOf(cell) + 1 : null,
       code: cell ? cell.cm.getValue().slice(0, 19000) : '',
       output,
@@ -931,5 +934,32 @@ const Practice = (() => {
     });
   }
 
-  return { start, openNotebookData };
+  /** Show what a citation points at: cells of a course notebook ({ type: 'notebook', path, cell }) or of the
+      student's own notebook ({ type: 'practice', id, source, cell }), opening that notebook if it isn't open.
+      `keepChat`: the citation is in this page's own AI panel, so its answer stays. */
+  async function reveal(link, { keepChat = false } = {}) {
+    explicitOpen = true;
+    await startup;
+    const source = link.type === 'notebook' ? `course:${link.path}` : link.source;
+    // (a notebook asked about before it was first saved has neither id nor source: it's the one with that name)
+    const isOpen = !!doc && (link.id ? doc.id === link.id : source ? doc.source === source : doc.title === link.title);
+    if (!isOpen) {
+      let open = null;
+      if (link.id && mine.some((n) => n.id === link.id)) open = () => openSaved(link.id, { keepChat });
+      else if (source && source.startsWith('course:')) open = () => openCourse(source.slice(7), { keepChat });
+      if (!open) {
+        toast(`"${link.title}" isn't in your notebooks any more.`, true);
+        if (!doc) { explicitOpen = false; await openFirst(); }       // don't leave the page empty
+        return;
+      }
+      await switchTo(open);
+    }
+    const cell = cells[(link.cell || 1) - 1];
+    if (!cell) return;
+    selectCell(cell);
+    cell.node.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    flashTarget(cell.node);
+  }
+
+  return { start, openNotebookData, reveal };
 })();

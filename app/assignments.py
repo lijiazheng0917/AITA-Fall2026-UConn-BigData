@@ -417,8 +417,9 @@ def import_submissions(aid: int, cands: list[Candidate]) -> dict[str, Any]:
 OWN_PIECE_CHARS = 1600
 
 
-def own_work(student_id: int, preview: bool = False) -> list[tuple[str, str, str]]:
-    """(source, location, text) excerpts of a student's own homework, for retrieval when they ask questions.
+def own_work(student_id: int, preview: bool = False) -> list[tuple[str, str, str, dict[str, Any]]]:
+    """(source, location, text, link) excerpts of a student's own homework, for retrieval when they ask questions.
+    The link says where the excerpt is in Assignments (homework, part, and cell or feedback).
 
     Same rule as asking in Assignments: only homework that is visible and whose feedback has been released
     (so the AI never critiques work before the TA has reviewed the feedback), and only the student's own
@@ -426,21 +427,24 @@ def own_work(student_id: int, preview: bool = False) -> list[tuple[str, str, str
     """
     with db.get_conn() as conn:
         rows = conn.execute(
-            "SELECT a.title, a.released, x.part, x.stored, x.feedback, x.feedback_state FROM submissions x "
+            "SELECT a.id, a.title, a.released, x.part, x.stored, x.feedback, x.feedback_state FROM submissions x "
             "JOIN assignments a ON a.id = x.assignment_id WHERE x.student_id = ? AND a.kind = 'homework' "
             + ("" if preview else "AND a.visible = 1 AND a.released = 1 ") + "ORDER BY a.position, a.id, x.part",
             (student_id,)).fetchall()
-    out: list[tuple[str, str, str]] = []
+    out: list[tuple[str, str, str, dict[str, Any]]] = []
     for r in rows:
+        link = {"type": "assignment", "id": r["id"], "title": r["title"], "part": r["part"]}
         part = r["part"] or "notebook"
         try:
             mtime = stored_path(r["stored"]).stat().st_mtime_ns
             pieces = _notebook_pieces(r["stored"], mtime)
         except Exception:
             pieces = ()
-        out += [(f"{r['title']} — your submission", f"{part}, {where}", text) for where, text in pieces]
+        out += [(f"{r['title']} — your submission", f"{part}, {where}", text, {**link, "cell": first})
+                for where, text, first in pieces]
         if (r["released"] or preview) and r["feedback_state"] == "done" and r["feedback"]:
-            out += [(f"{r['title']} — AI feedback on your work", part, text) for text in _feedback_pieces(r["feedback"])]
+            out += [(f"{r['title']} — AI feedback on your work", part, text, {**link, "feedback": True})
+                    for text in _feedback_pieces(r["feedback"])]
     return out
 
 
@@ -465,30 +469,30 @@ def own_work_hits(student_id: int, query: str, preview: bool = False) -> list[se
     if named:
         chosen = [d for d in docs if named & {str(int(n)) for n in re.findall(r"\d+", d[0].split(" — ")[0])}]
         if chosen:   # that homework's feedback (it lists what was wrong), plus code that matches the question
-            feedback = [search.Hit(*d, 0.0) for d in chosen if is_feedback(d)][:6]
+            feedback = [search.Hit(*d[:3], 0.0, d[3]) for d in chosen if is_feedback(d)][:6]
             work = [d for d in chosen if not is_feedback(d)]
             return feedback + search.best_matches(query, work, 2, OWN_WORK_SPECIFIC)
     if ABOUT_OWN_WORK.search(query):
         hits = search.best_matches(query, docs, 3, OWN_WORK_SPECIFIC)
         if hits:
             return hits
-        firsts: dict[tuple[str, str], tuple[str, str, str]] = {}
+        firsts: dict[tuple[str, str], tuple[str, str, str, dict[str, Any]]] = {}
         for d in docs:   # nothing specific: the start (summary) of each homework's feedback
             if is_feedback(d):
                 firsts.setdefault((d[0], d[1]), d)
-        return [search.Hit(*d, 0.0) for d in list(firsts.values())[:4]]
+        return [search.Hit(*d[:3], 0.0, d[3]) for d in list(firsts.values())[:4]]
     return search.best_matches(query, docs, 2, OWN_WORK_MIN_SCORE)
 
 
 @functools.lru_cache(maxsize=256)
-def _notebook_pieces(stored: str, mtime_ns: int) -> tuple[tuple[str, str], ...]:
-    """A submitted notebook in pieces of a few consecutive cells: ("cells 4–9", text)."""
-    out: list[tuple[str, str]] = []
+def _notebook_pieces(stored: str, mtime_ns: int) -> tuple[tuple[str, str, int], ...]:
+    """A submitted notebook in pieces of a few consecutive cells: ("cells 4–9", text, 4)."""
+    out: list[tuple[str, str, int]] = []
     cells: list[tuple[int, str]] = []
 
     def flush() -> None:
         first, last = cells[0][0], cells[-1][0]
-        out.append((f"cell {first}" if first == last else f"cells {first}–{last}", "\n\n".join(t for _, t in cells)))
+        out.append((f"cell {first}" if first == last else f"cells {first}–{last}", "\n\n".join(t for _, t in cells), first))
         cells.clear()
 
     for idx, text in notebook_cell_pieces(load_notebook(stored), output_chars=500):

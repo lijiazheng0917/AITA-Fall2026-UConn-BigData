@@ -367,11 +367,23 @@ async function init() {
   });
   $('#toggle-sidebar').addEventListener('click', () => $('#sidebar').classList.toggle('open'));
   resizableList($('#chat-view'), 'aita-list-w:chat', 420);
-  // A cited lecture slide opens in "Lectures". Following one from the slide panel's own chat keeps that chat.
-  setSlideOpener((slide, from) => {
-    const inLectures = !!from?.closest('#lectures-view');
-    if (!inLectures) switchView('lectures');
-    Lectures.openSlide(slide.deck, slide.page, { keepChat: inLectures });
+  // A cited source opens where it is: a slide in Lectures, notebook cells in Python practice, homework, feedback or
+  // an exam question in Assignments. Following one from a page's own chat panel keeps that chat.
+  setLinkOpener((link, from) => {
+    const inside = (view) => !!from?.closest(`#${view}-view`);
+    if (link.type === 'slide') {
+      if (!inside('lectures')) switchView('lectures');
+      Lectures.openSlide(link.deck, link.page, { keepChat: inside('lectures') });
+    } else if (link.type === 'notebook' || link.type === 'practice') {
+      if (!inside('practice')) switchView('practice');
+      Practice.reveal(link, { keepChat: inside('practice') });
+    } else if (link.type === 'assignment') {
+      if (!inside('assignments')) {
+        state.openAssignment = link.id;           // opened first if Assignments hasn't been opened yet
+        switchView('assignments');
+      }
+      Assignments.reveal(link);
+    }
   });
   // A panel that opens over the page on a small screen starts below the top bar, however many rows it wraps to
   const topbar = $('#app-view .topbar');

@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -149,6 +150,8 @@ def main() -> int:
             expect(answer.locator("sup.cite").first).to_be_visible(timeout=15000)
             answer.locator("sup.cite").first.click()
             expect(answer.locator("details.source[open]")).to_have_count(1)
+            # the syllabus has nowhere to open, so its excerpt shows, formatted (a heading, not "# Syllabus")
+            expect(answer.locator("details.source[open] .source-excerpt h1")).to_have_text("Syllabus")
             expect(page.locator(".conv-item")).to_have_count(1)
             shot("06-student-chat")
 
@@ -225,7 +228,16 @@ def main() -> int:
             expect(ai_answer).to_contain_text("Demo mode", timeout=15000)
             expect(ai_answer).to_contain_text("Your notebook: Untitled, cell 4")
             expect(page.locator("#ai-chat .slide-tag")).to_have_text("About cell 4")
+            expect(page.locator("#ai-ask")).to_be_enabled(timeout=15000)         # finished, sources shown
             shot("07b-practice-ask-ai")
+            ai_sources = page.locator("#ai-chat .msg.assistant").last.locator(".sources")
+            page.locator(".cell").first.locator(".cell-main").click()             # another cell is selected now
+            ai_sources.locator("button.source-row", has_text="Your notebook").click()
+            expect(page.locator(".cell").nth(3)).to_have_class(re.compile(r"\bselected\b"))
+            expect(page.locator("#ai-chat .msg.assistant")).to_have_count(1)     # the answer stays
+            others = ai_sources.locator("details.source", has_text="its other code cells")
+            others.locator("summary").click()
+            expect(others.locator(".source-excerpt pre code").first).to_be_visible()   # code blocks, not ``` text
             page.click("#ai-new-chat")
             expect(page.locator("#ai-chat .msg")).to_have_count(0)
 
@@ -294,6 +306,20 @@ def main() -> int:
             page.click("#nb-delete")
             expect(nb_list.locator(".deck-item", has_text="Loops")).to_have_count(0)
 
+            # ---- a course notebook cited in an answer opens in Python practice, at the cited cell
+            page.click(".tabs button[data-view=chat]")
+            page.click("#new-chat")
+            page.fill("#chat-input", "How do I handle missing values with pandas dropna?")
+            page.click("#send-btn")
+            expect(page.locator("#send-btn")).to_be_enabled(timeout=15000)
+            nb_row = page.locator("#messages .msg.assistant").last.locator("button.source-row", has_text="Data cleaning")
+            expect(nb_row).to_contain_text("Python practice")
+            shot("06d-sources-notebook")
+            nb_row.click()
+            expect(page.locator("#practice-view")).to_be_visible()
+            expect(nb_list.locator(".deck-item.active")).to_contain_text("Data cleaning", timeout=10000)
+            expect(page.locator(".cell").first).to_have_class(re.compile(r"\bselected\b"))
+
             # ---- admin sees the conversation and feedback
             page.click("#logout-btn")
             page.wait_for_url(BASE + "/")
@@ -302,7 +328,7 @@ def main() -> int:
             page.click("#staff-form button[type=submit]")
             page.wait_for_url(BASE + "/admin")
             page.click("#admin-tabs button[data-tab=conversations]")
-            expect(page.locator("table.data tbody tr")).to_have_count(4)   # staff test, student chat, slide and code questions
+            expect(page.locator("table.data tbody tr")).to_have_count(5)   # staff test, student chats, slide and code questions
             page.locator("table.data tbody tr", has_text="Which week").click()
             expect(page.locator(".log-msg.user").first).to_contain_text("Which week is the midterm")
             # The attached files are recorded by name only; the image itself isn't kept.

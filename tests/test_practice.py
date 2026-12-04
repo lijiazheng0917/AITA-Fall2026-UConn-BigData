@@ -81,7 +81,8 @@ def test_questions_about_code_send_the_selected_cell(client, monkeypatch):
     staff_login(client)
     add_student(client, "Jane Doe", "jdoe1")
     login_student(client, "Jane Doe", "jdoe1")
-    code = {"notebook": "Loops", "cell": 3, "code": "df['prices'].mean()", "output": "KeyError: 'prices'",
+    code = {"notebook": "Loops", "notebook_id": 7, "notebook_source": None, "cell": 3,
+            "code": "df['prices'].mean()", "output": "KeyError: 'prices'",
             "others": "[cell 2]\n```python\ndf = pd.read_csv('listings.csv')\n```"}
     r = client.post("/api/chat", json={"message": "Why the KeyError?", "code": code})
     assert r.status_code == 200, r.text
@@ -89,6 +90,9 @@ def test_questions_about_code_send_the_selected_cell(client, monkeypatch):
     sources = events[0]["sources"]
     assert [(s["source"], s["location"]) for s in sources[:2]] == [("Your notebook: Loops", "cell 3"),
                                                                     ("Your notebook: Loops", "its other code cells")]
+    # the selected cell links back to it in Python practice; the other cells are only shown
+    assert sources[0]["link"] == {"type": "practice", "id": 7, "source": None, "title": "Loops", "cell": 3}
+    assert "link" not in sources[1]
     prompt = seen[-1][-1]["content"]
     assert "df['prices'].mean()" in prompt and "KeyError: 'prices'" in prompt and "pd.read_csv('listings.csv')" in prompt
     assert "the cell they selected" in prompt and "Pyodide" in prompt
