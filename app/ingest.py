@@ -304,6 +304,35 @@ def notebook_view(nb: dict[str, Any]) -> list[dict[str, Any]]:
     return cells
 
 
+def notebook_cell_pieces(nb: dict[str, Any], output_chars: int = 1200, lang: str | None = None) -> list[tuple[int, str]]:
+    """(cell number, text) for each cell as the model sees it: markdown as is, code as "[cell N]" plus
+    the code and its cleaned output, trimmed to `output_chars` (keeping the start and the end)."""
+    lang = lang or notebook_language(nb)
+    pieces: list[tuple[int, str]] = []
+    for idx, cell in enumerate(notebook_cells(nb), start=1):
+        source = _join(cell.get("source")).strip()
+        if cell.get("cell_type") == "markdown":
+            if source:
+                pieces.append((idx, source))
+            continue
+        if cell.get("cell_type") != "code":
+            continue
+        piece = f"[cell {idx}]\n```{lang}\n{source}\n```"
+        texts = []
+        for o in display_outputs(cell):
+            if o["kind"] in ("png", "jpeg"):
+                texts.append("[figure]")
+            elif o["kind"] == "html":
+                texts.append("[HTML output, e.g. a table]")
+            else:
+                texts.append(_clean_output(o["data"]))
+        out = "\n".join(t for t in texts if t)
+        if out:
+            piece += "\nOutput:\n" + _squeeze(out, output_chars)
+        pieces.append((idx, piece))
+    return pieces
+
+
 def notebook_model_text(nb: dict[str, Any], output_chars: int = 1200, limit: int = 150000) -> str:
     """A notebook as plain text for the model: markdown, all code, and condensed outputs.
 
@@ -312,29 +341,7 @@ def notebook_model_text(nb: dict[str, Any], output_chars: int = 1200, limit: int
     """
     lang = notebook_language(nb)
     for budget in (output_chars, 400, 120):
-        parts: list[str] = []
-        for idx, cell in enumerate(notebook_cells(nb), start=1):
-            source = _join(cell.get("source")).strip()
-            if cell.get("cell_type") == "markdown":
-                if source:
-                    parts.append(source)
-                continue
-            if cell.get("cell_type") != "code":
-                continue
-            piece = f"[cell {idx}]\n```{lang}\n{source}\n```"
-            texts = []
-            for o in display_outputs(cell):
-                if o["kind"] in ("png", "jpeg"):
-                    texts.append("[figure]")
-                elif o["kind"] == "html":
-                    texts.append("[HTML output, e.g. a table]")
-                else:
-                    texts.append(_clean_output(o["data"]))
-            out = "\n".join(t for t in texts if t)
-            if out:
-                piece += "\nOutput:\n" + _squeeze(out, budget)
-            parts.append(piece)
-        text = "\n\n".join(parts)
+        text = "\n\n".join(piece for _, piece in notebook_cell_pieces(nb, budget, lang))
         if len(text) <= limit:
             return text
     return text[:limit] + "\n… (notebook truncated)"

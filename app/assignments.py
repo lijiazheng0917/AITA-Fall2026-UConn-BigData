@@ -11,6 +11,7 @@ writes an answer with an explanation for each, which the TA reviews before relea
 from __future__ import annotations
 
 import asyncio
+import functools
 import io
 import json
 import logging
@@ -21,9 +22,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from . import config, db, llm
+from . import config, db, llm, search
 from . import settings as settings_mod
-from .ingest import _join, docx_blocks, notebook_cells, notebook_model_text, split_questions
+from .ingest import _join, docx_blocks, notebook_cell_pieces, notebook_cells, notebook_model_text, split_questions
 
 log = logging.getLogger("aita.assignments")
 
@@ -327,6 +328,108 @@ def import_submissions(aid: int, cands: list[Candidate]) -> dict[str, Any]:
             imported += 1
     return {"imported": imported, "students": len({sid for sid, _ in latest}),
             "unknown_netids": sorted(unknown), "unreadable": bad}
+
+
+# ---------------------------------------------------------------- a student's own work, for their questions
+
+OWN_PIECE_CHARS = 1600
+
+
+def own_work(student_id: int) -> list[tuple[str, str, str]]:
+    """(source, location, text) excerpts of a student's own homework, for retrieval when they ask questions.
+
+    Same rule as asking in Assignments: only homework that is visible and whose feedback has been released
+    (so the AI never critiques work before the TA has reviewed the feedback), and only the student's own
+    notebooks and feedback. Never grades, never anyone else's work.
+    """
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            "SELECT a.title, a.released, x.part, x.stored, x.feedback, x.feedback_state FROM submissions x "
+            "JOIN assignments a ON a.id = x.assignment_id WHERE x.student_id = ? AND a.kind = 'homework' "
+            "AND a.visible = 1 AND a.released = 1 ORDER BY a.position, a.id, x.part", (student_id,)).fetchall()
+    out: list[tuple[str, str, str]] = []
+    for r in rows:
+        part = r["part"] or "notebook"
+        try:
+            mtime = stored_path(r["stored"]).stat().st_mtime_ns
+            pieces = _notebook_pieces(r["stored"], mtime)
+        except Exception:
+            pieces = ()
+        out += [(f"{r['title']} — your submission", f"{part}, {where}", text) for where, text in pieces]
+        if r["released"] and r["feedback_state"] == "done" and r["feedback"]:
+            out += [(f"{r['title']} — AI feedback on your work", part, text) for text in _feedback_pieces(r["feedback"])]
+    return out
+
+
+# A question that names a homework ("hw2", "homework 2", "assignment 2") searches only that homework.
+NAMED_HOMEWORK = re.compile(r"\b(?:hw|homework|assignment)\s*#?\s*(\d+)", re.I)
+# A question about the student's own work ("my code", "lost points", "what did I do wrong") takes any match;
+# other questions bring in the student's work only on a strong keyword match.
+ABOUT_OWN_WORK = re.compile(
+    r"\b(?:my|mine)\b[^.?!]*\b(?:code|work|homework|hw|assignment|submission|notebook|answer|solution|feedback|"
+    r"grade|score|mistake|error|output|result|model)s?\b|\blos[te]\b[^.?!]*\bpoints?\b|\bdid i\b|\bdeduct", re.I)
+OWN_WORK_SPECIFIC = 1.1     # about one distinctive word matched: enough for questions about their own work
+OWN_WORK_MIN_SCORE = 1.8    # about two: needed for other questions
+
+
+def own_work_hits(student_id: int, query: str) -> list[search.Hit]:
+    """Excerpts of the student's own homework that relate to their question (often none)."""
+    docs = own_work(student_id)
+    if not docs:
+        return []
+    is_feedback = lambda d: d[0].endswith("AI feedback on your work")   # noqa: E731
+    named = {str(int(n)) for n in NAMED_HOMEWORK.findall(query)}
+    if named:
+        chosen = [d for d in docs if named & {str(int(n)) for n in re.findall(r"\d+", d[0].split(" — ")[0])}]
+        if chosen:   # that homework's feedback (it lists what was wrong), plus code that matches the question
+            feedback = [search.Hit(*d, 0.0) for d in chosen if is_feedback(d)][:6]
+            work = [d for d in chosen if not is_feedback(d)]
+            return feedback + search.best_matches(query, work, 2, OWN_WORK_SPECIFIC)
+    if ABOUT_OWN_WORK.search(query):
+        hits = search.best_matches(query, docs, 3, OWN_WORK_SPECIFIC)
+        if hits:
+            return hits
+        firsts: dict[tuple[str, str], tuple[str, str, str]] = {}
+        for d in docs:   # nothing specific: the start (summary) of each homework's feedback
+            if is_feedback(d):
+                firsts.setdefault((d[0], d[1]), d)
+        return [search.Hit(*d, 0.0) for d in list(firsts.values())[:4]]
+    return search.best_matches(query, docs, 2, OWN_WORK_MIN_SCORE)
+
+
+@functools.lru_cache(maxsize=256)
+def _notebook_pieces(stored: str, mtime_ns: int) -> tuple[tuple[str, str], ...]:
+    """A submitted notebook in pieces of a few consecutive cells: ("cells 4–9", text)."""
+    out: list[tuple[str, str]] = []
+    cells: list[tuple[int, str]] = []
+
+    def flush() -> None:
+        first, last = cells[0][0], cells[-1][0]
+        out.append((f"cell {first}" if first == last else f"cells {first}–{last}", "\n\n".join(t for _, t in cells)))
+        cells.clear()
+
+    for idx, text in notebook_cell_pieces(load_notebook(stored), output_chars=500):
+        text = text if len(text) <= 2500 else text[:2500] + "\n…"
+        if cells and sum(len(t) for _, t in cells) + len(text) > OWN_PIECE_CHARS:
+            flush()
+        cells.append((idx, text))
+    if cells:
+        flush()
+    return tuple(out)
+
+
+def _feedback_pieces(feedback: str) -> list[str]:
+    out, current = [], ""
+    for para in (p.strip() for p in re.split(r"\n\s*\n", feedback)):
+        if not para:
+            continue
+        if current and len(current) + len(para) > OWN_PIECE_CHARS:
+            out.append(current)
+            current = ""
+        current = f"{current}\n\n{para}" if current else para
+    if current:
+        out.append(current)
+    return out
 
 
 def set_exam_questions(aid: int, path: Path) -> int:

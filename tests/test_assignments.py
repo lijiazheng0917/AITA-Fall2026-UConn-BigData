@@ -367,3 +367,38 @@ def test_grade_rows_of_other_parts_are_dropped_only_when_clear():
     assert grading_text("", "", "x", []) == ("", "")
     block, rules = grading_text("Forest 10", "", "x", [])                    # rubric only: no "must agree" rules
     assert "Grading rubric:\nForest 10" in block and rules == ""
+
+
+def test_chat_brings_in_the_students_own_homework(client, fake_model):
+    aid, _ = setup_homework(client)          # Jane (jdoe1) submitted both parts; Lilian didn't submit
+    client.post(f"/api/admin/assignments/{aid}/generate")
+    wait_generated(client, aid)
+
+    def own_sources(message):
+        status, events = chat(client, message)
+        assert status == 200
+        return [s["source"] for s in events[0]["sources"] if s["source"].startswith("Homework 3 — ")]
+
+    # Not while the homework is hidden, nor before its feedback is released.
+    login_student(client, "Jane Doe", "jdoe1")
+    assert own_sources("Is my RandomForestClassifier code right?") == []
+    client.post("/api/logout")
+    staff_login(client)
+    client.patch(f"/api/admin/assignments/{aid}", json={"visible": True})
+    login_student(client, "Jane Doe", "jdoe1")
+    assert own_sources("Is my RandomForestClassifier code right?") == []
+
+    client.post("/api/logout")
+    staff_login(client)
+    client.patch(f"/api/admin/assignments/{aid}", json={"released": True})
+    login_student(client, "Jane Doe", "jdoe1")
+    assert own_sources("Is my RandomForestClassifier code right?")[0] == "Homework 3 — your submission"
+    assert "student's own homework" in fake_model[-1]
+    assert own_sources("What did I do wrong in homework 3?")[:2] == ["Homework 3 — AI feedback on your work"] * 2
+    assert own_sources("Why did I lose points?") == ["Homework 3 — AI feedback on your work"] * 2   # each part's summary
+    assert own_sources("When is the midterm?") == []                                             # unrelated: nothing
+    assert "student's own homework" not in fake_model[-1]
+
+    # Nobody else's work, ever.
+    login_student(client, "Lilian Late", "llate2")
+    assert own_sources("Is my RandomForestClassifier code right?") == []

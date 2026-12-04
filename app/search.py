@@ -126,6 +126,22 @@ class Index:
         return [Hit(self.chunks[i].source, self.chunks[i].location, self.chunks[i].text, fused[i]) for i in best]
 
 
+def best_matches(query: str, docs: list[tuple[str, str, str]], k: int, min_score: float) -> list[Hit]:
+    """Keyword (BM25) search over a few (source, location, text) documents, e.g. one student's own work.
+
+    Scores are in units of "a word found in only one document", so they mean roughly how many distinctive
+    words of the question a document contains, however many documents there are. Only documents scoring
+    at least `min_score` count, so an unrelated question brings in nothing.
+    """
+    if not docs or k <= 0:
+        return []
+    bm25 = BM25([tokenize(f"{source} {location} {text}") for source, location, text in docs])
+    unit = math.log(1 + (len(docs) - 0.5) / 1.5)
+    scores = {i: score / unit for i, score in bm25.scores(tokenize(query)).items()}
+    best = sorted((i for i in scores if scores[i] >= min_score), key=scores.__getitem__, reverse=True)[:k]
+    return [Hit(docs[i][0], docs[i][1], docs[i][2], scores[i]) for i in best]
+
+
 def _now() -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime())
 
