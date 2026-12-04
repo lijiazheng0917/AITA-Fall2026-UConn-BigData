@@ -793,7 +793,7 @@ const Practice = (() => {
     };
   }
 
-  async function aiAsk(text) {
+  async function aiAsk(text, attached = []) {
     if (aiBusy || !text.trim()) return;
     const epoch = aiEpoch;
     aiBusy = true;
@@ -802,7 +802,7 @@ const Practice = (() => {
     if (box.querySelector('.chat-intro')) box.replaceChildren();
     const context = codeContext();
     box.append(el('div', { class: 'slide-tag' }, context.cell ? `About cell ${context.cell}` : 'About the notebook'));
-    const result = await askInto(box, { message: text, conversation_id: aiConversation, code: context }, {
+    const result = await askInto(box, { message: text, conversation_id: aiConversation, code: context, attachments: attached }, {
       scroller: box,
       onSettled: () => {
         aiBusy = false;
@@ -837,6 +837,8 @@ const Practice = (() => {
     $('#ai-toggle').addEventListener('click', () => setAiOpen($('#practice-view').classList.contains('ai-closed')));
     $('#ai-new-chat').addEventListener('click', () => { aiReset(); $('#ai-input').focus(); });
     const input = $('#ai-input');
+    const attach = attachmentBox($('#ai-form'), input);
+    $('#ai-form').insertBefore(attach.button, input);
     input.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); $('#ai-form').requestSubmit(); }
     });
@@ -845,7 +847,7 @@ const Practice = (() => {
       const text = input.value.trim();
       if (!text || aiBusy) return;
       input.value = '';
-      aiAsk(text);
+      aiAsk(text, attach.take());
     });
     const view = $('#practice-view');
     const clampWidth = (w) => Math.min(Math.max(w, 300), Math.max(300, view.clientWidth - 230 - 420));

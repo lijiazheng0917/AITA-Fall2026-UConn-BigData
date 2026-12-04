@@ -8,6 +8,7 @@ Screenshots are in [`docs/screenshots/`](docs/screenshots/).
 
 **For students**
 - **Sign in** with student ID + password. The ID must be on your roster (case-insensitively). The first time they sign in, students choose their own password (at least 8 characters, stored only as a salted hash) and can change it later; staff see who has set one and can reset it. Until a student has chosen a password, anyone who knows their ID could choose it first, so ask students to sign in soon after you share the site. Ten wrong passwords lock an ID for 10 minutes.
+- **Attachments**: students can attach screenshots and files to a question (paperclip, paste or drop). Images go to the model as they are, scaled down in the browser; notebooks, PDFs, Word files and text or code files are read as text. Nothing is stored: the conversation keeps only the file names.
 - **Ask**: the AI retrieves relevant excerpts from the course materials before answering. Citations like [1] open the original excerpt. For homework it gives hints, not full solutions (editable in the system prompt).
   Once a homework's feedback is released, questions also draw on the student's own submission and feedback when they relate to it (for example "what did I do wrong in hw2?"), never on anyone else's work.
 - **Budget**: each student has a dollar budget, and every question deducts its actual cost as reported by OpenRouter. By default students don't see the amount and only get a "usage limit reached" message if they run out. You can turn on a remaining-budget display in Settings.

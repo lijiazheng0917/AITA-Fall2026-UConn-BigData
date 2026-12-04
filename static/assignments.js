@@ -205,7 +205,7 @@ const Assignments = (() => {
     showContext();
   }
 
-  async function ask(text) {
+  async function ask(text, attached = []) {
     if (busy || !text.trim() || !current) return;
     const mine = epoch;
     busy = true;
@@ -217,7 +217,7 @@ const Assignments = (() => {
     if (focus && focus.cell) { about.part = focus.part; about.cell = focus.cell; }
     if (!about.part && current.mode === 'submission') about.part = current.parts[0].part;
     box.append(el('div', { class: 'slide-tag' }, focus ? `About ${focus.label}` : `About ${current.title}`));
-    const result = await askInto(box, { message: text, conversation_id: conversationId, assignment: about }, {
+    const result = await askInto(box, { message: text, conversation_id: conversationId, assignment: about, attachments: attached }, {
       scroller: box,
       onSettled: () => {
         busy = false;
@@ -232,6 +232,8 @@ const Assignments = (() => {
 
   function setupAssistant() {
     const input = $('#asg-input');
+    const attach = attachmentBox($('#asg-form'), input);
+    $('#asg-form').insertBefore(attach.button, input);
     input.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); $('#asg-form').requestSubmit(); }
     });
@@ -240,7 +242,7 @@ const Assignments = (() => {
       const text = input.value.trim();
       if (!text || busy) return;
       input.value = '';
-      ask(text);
+      ask(text, attach.take());
     });
     $('#asg-new-chat').addEventListener('click', () => { resetChat(); input.focus(); });
     const view = $('#assignments-view');

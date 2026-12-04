@@ -291,12 +291,12 @@ function autosize(textarea) {
   textarea.style.height = Math.min(textarea.scrollHeight, 220) + 'px';
 }
 
-async function sendMessage(text) {
+async function sendMessage(text, attached = []) {
   if (state.streaming || !text.trim()) return;
   state.streaming = true;
   $('#send-btn').disabled = true;
   if (messagesBox().querySelector('.welcome')) messagesBox().replaceChildren();
-  const result = await askInto(messagesBox(), { message: text, conversation_id: state.conversationId }, {
+  const result = await askInto(messagesBox(), { message: text, conversation_id: state.conversationId, attachments: attached }, {
     scroller: $('#messages'),
     onSettled: () => { state.streaming = false; $('#send-btn').disabled = false; },
   });
@@ -374,6 +374,8 @@ async function init() {
   $('#user-name').addEventListener('click', () => switchView('profile'));
 
   const input = $('#chat-input');
+  const attach = attachmentBox($('#chat-form'), input);
+  $('#chat-form').insertBefore(attach.button, input);
   input.addEventListener('input', () => autosize(input));
   input.addEventListener('keydown', (ev) => {
     if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
@@ -387,7 +389,7 @@ async function init() {
     if (!text || state.streaming) return;
     input.value = '';
     autosize(input);
-    sendMessage(text);
+    sendMessage(text, attach.take());
   });
 
   let config = { course_name: '' };

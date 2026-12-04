@@ -172,7 +172,7 @@ def deck_title(rel: str) -> str:
     return re.sub(r"[-_]+", " ", stem).strip() or stem
 
 
-async def _image_capable(model: str) -> bool:
+async def image_capable(model: str) -> bool:
     info = await llm.get_model_info(model)
     if info is None:
         return True   # unknown: try, and let failures surface as warnings
@@ -275,7 +275,7 @@ class IndexManager:
             warnings.append(f"{rel}: couldn't render the slides ({exc}).")
             return await asyncio.to_thread(extract_pdf, path, rel), None
         notes: dict[int, str] = {}
-        if s.slide_notes and config.OPENROUTER_API_KEY and await _image_capable(s.model):
+        if s.slide_notes and config.OPENROUTER_API_KEY and await image_capable(s.model):
             texts = await asyncio.to_thread(pdf_page_texts, path)
 
             def progress(done: int, total: int) -> None:

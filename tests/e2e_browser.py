@@ -8,6 +8,7 @@ Python practice area (numpy, matplotlib, errors, "ask the TA", opening a course 
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import subprocess
@@ -71,6 +72,8 @@ def main() -> int:
     (work / "lecture02.ipynb").write_text(json.dumps(NOTEBOOK, ensure_ascii=False), encoding="utf-8")
     (work / "lecture01.pdf").write_bytes(make_pdf(["Linear regression minimizes squared error"]))
     (work / "data.csv").write_text("a,b\n1,2\n3,4\n", encoding="utf-8")
+    (work / "plot.png").write_bytes(base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="))
     (work / "torch_demo.ipynb").write_text(json.dumps({"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": [
         {"cell_type": "code", "metadata": {}, "execution_count": 1, "source": ["import torch\n", "torch.ones(2)"],
          "outputs": [{"output_type": "execute_result", "execution_count": 1, "metadata": {}, "data": {"text/plain": ["tensor([1., 1.])"]}}]}]}), encoding="utf-8")
@@ -148,6 +151,20 @@ def main() -> int:
             expect(answer.locator("details.source[open]")).to_have_count(1)
             expect(page.locator(".conv-item")).to_have_count(1)
             shot("06-student-chat")
+
+            # ---- attaching a file and an image to a question
+            page.set_input_files("#chat-form input[type=file]", [str(work / "data.csv"), str(work / "plot.png")])
+            expect(page.locator("#chat-form .chip")).to_have_count(2)
+            expect(page.locator("#chat-form .chip").first).to_contain_text("data.csv")
+            page.locator("#chat-form .chip").first.locator(".chip-x").click()      # remove one again
+            expect(page.locator("#chat-form .chip")).to_have_count(1)
+            page.fill("#chat-input", "What does this show?")
+            page.click("#send-btn")
+            expect(page.locator(".msg.user").last.locator(".chip")).to_contain_text("plot.png")
+            expect(page.locator(".msg.assistant").last.locator(".md")).to_contain_text("Demo mode", timeout=15000)
+            expect(page.locator("#chat-form .chip")).to_have_count(0)              # cleared after sending
+            expect(page.locator("#send-btn")).to_be_enabled(timeout=15000)         # the answer has finished
+            shot("06c-chat-attachment")
 
             page.click("#feedback-btn")
             page.fill("#feedback-text", "Shorter answers would be nice")
@@ -287,7 +304,9 @@ def main() -> int:
             page.click("#admin-tabs button[data-tab=conversations]")
             expect(page.locator("table.data tbody tr")).to_have_count(4)   # staff test, student chat, slide and code questions
             page.locator("table.data tbody tr", has_text="Which week").click()
-            expect(page.locator(".log-msg.user")).to_contain_text("Which week is the midterm")
+            expect(page.locator(".log-msg.user").first).to_contain_text("Which week is the midterm")
+            # The attached files are recorded by name only; the image itself isn't kept.
+            expect(page.locator(".log-msg.user").last).to_contain_text("[attached: plot.png]")
             shot("09-admin-conversation")
             page.click("#admin-tabs button[data-tab=feedback]")
             expect(page.locator(".feedback-item")).to_contain_text("Anonymous")

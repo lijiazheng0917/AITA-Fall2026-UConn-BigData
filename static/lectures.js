@@ -116,7 +116,7 @@ const Lectures = (() => {
     }
   }
 
-  async function ask(text) {
+  async function ask(text, attached = []) {
     if (busy || !current || !text.trim()) return;
     const epoch = chatEpoch;
     busy = true;
@@ -125,7 +125,7 @@ const Lectures = (() => {
     const first = !!box.querySelector('.chat-intro');
     if (first) box.replaceChildren(el('div', { class: 'slide-tag' }, `About slide ${page}`));
     const result = await askInto(box, {
-      message: text, conversation_id: conversationId, focus: { source: current.path, page },
+      message: text, conversation_id: conversationId, focus: { source: current.path, page }, attachments: attached,
     }, {
       scroller: box,
       onSettled: () => {
@@ -195,6 +195,8 @@ const Lectures = (() => {
       if (ev.key === 'ArrowLeft' || ev.key === 'PageUp') { ev.preventDefault(); show(page - 1); }
     });
     const input = $('#slide-chat-input');
+    const attach = attachmentBox($('#slide-chat-form'), input);
+    $('#slide-chat-form').insertBefore(attach.button, input);
     input.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
         ev.preventDefault();
@@ -206,7 +208,7 @@ const Lectures = (() => {
       const text = input.value.trim();
       if (!text || busy) return;
       input.value = '';
-      ask(text);
+      ask(text, attach.take());
     });
     $('#slide-new-chat').addEventListener('click', () => { resetChat(); input.focus(); });
     setupResizers();

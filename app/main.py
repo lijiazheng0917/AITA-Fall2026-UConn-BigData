@@ -25,9 +25,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import assignments, config, db, grades, llm, prompts, roster, security, slides
+from . import attachments as attachments_mod
 from . import settings as settings_mod
 from .ingest import display_outputs, notebook_cell_pieces, notebook_cells, notebook_model_text, notebook_title, notebook_view
-from .search import Hit
+from .search import Hit, image_capable
 from .search import index_manager, material_files
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -462,6 +463,13 @@ class AssignmentFocus(BaseModel):
     cell: int | None = Field(default=None, ge=1, le=100000)   # a cell of the student's submission they clicked
 
 
+class AttachmentIn(BaseModel):
+    """An image or file the student attached to their question (base64; nothing is stored)."""
+    name: str = Field(min_length=1, max_length=200)
+    kind: Literal["image", "file"]
+    data: str = Field(min_length=1, max_length=24_000_000)
+
+
 class CodeContext(BaseModel):
     """Python practice: the notebook cell the student is asking about, and the rest of the notebook's code."""
     notebook: str = Field(default="", max_length=200)
@@ -477,6 +485,7 @@ class ChatIn(BaseModel):
     focus: Focus | None = None                  # "ask about this slide": the page the student is viewing
     assignment: AssignmentFocus | None = None   # questions about a submission's feedback or an exam
     code: CodeContext | None = None             # questions about code in the Python practice area
+    attachments: list[AttachmentIn] = Field(default_factory=list, max_length=attachments_mod.MAX_ATTACHMENTS)
 
 
 ACTIVE: set[str] = set()                   # actors with an answer in progress
@@ -639,6 +648,12 @@ async def chat(body: ChatIn, request: Request):
     pinned, pin_note, pin_title = _assignment_context(actor, body.assignment) if body.assignment else ([], "", "")
     if body.code and not body.assignment:
         pinned, pin_note, pin_title = _code_context(body.code)
+    try:
+        attached = await asyncio.to_thread(attachments_mod.prepare, body.attachments)
+    except attachments_mod.AttachmentError as exc:
+        raise HTTPException(400, str(exc))
+    if attached.images and not await image_capable(s.model):
+        raise HTTPException(400, "The course's AI model can't read images yet. Ask your TA, or attach a file instead.")
     ACTIVE.add(actor.lock_key)
     try:
         where, args = _conversation_filter(actor)
@@ -667,7 +682,8 @@ async def chat(body: ChatIn, request: Request):
                 ).lastrowid
                 history = []
             conn.execute(
-                "INSERT INTO messages(conversation_id, role, content) VALUES (?, 'user', ?)", (conv_id, question)
+                "INSERT INTO messages(conversation_id, role, content) VALUES (?, 'user', ?)",
+                (conv_id, question + (f"\n\n[attached: {', '.join(attached.names)}]" if attached.names else "")),
             )
         while history and history[0]["role"] != "user":
             history = history[1:]
@@ -677,6 +693,8 @@ async def chat(body: ChatIn, request: Request):
             query = previous_questions[-1][-500:] + "\n" + question   # short follow-up: keep the topic
         if body.code and body.code.code.strip():
             query = f"{query}\n{body.code.code[:400]}"                # find the course material on that code
+        for name, text in attached.texts:                            # and on what they attached
+            query = f"{query}\n{text[:400]}"
         focus_hits = index_manager.index.page_hits(body.focus.source, body.focus.page)[:2] if body.focus else []
         exclude = {(h.source, h.location) for h in focus_hits}
         own_hits = []   # the student's own homework, when it relates to the question
@@ -693,7 +711,15 @@ async def chat(body: ChatIn, request: Request):
         messages = [{"role": "system", "content": prompts.system_prompt(s.system_prompt, s.course_name)}]
         for h in history:
             messages.append({"role": h["role"], "content": h["content"][: config.HISTORY_MESSAGE_CHARS]})
-        messages.append({"role": "user", "content": prompts.user_turn(prompts.format_context(hits), asked)})
+        for name, text in attached.texts:
+            asked += f"\n\n=== The student attached this file: {name} ===\n{text}"
+        if attached.images:
+            asked += f"\n\n(The student attached {len(attached.images)} image(s), shown below.)"
+        turn = prompts.user_turn(prompts.format_context(hits), asked)
+        messages.append({"role": "user", "content": turn if not attached.images else [
+            {"type": "text", "text": turn},
+            *({"type": "image_url", "image_url": {"url": url}} for url in attached.images),
+        ]})
         sources = [
             {"n": i, "source": h.source, "location": h.location, "snippet": h.text[:800]}
             for i, h in enumerate(hits, start=1)

@@ -263,10 +263,91 @@ async function streamChat(payload, { onMeta = () => {}, onDelta = () => {}, onDo
   }
 }
 
-function addUserMessage(container, text) {
-  const node = el('div', { class: 'msg user' }, el('div', { class: 'bubble' }, text));
+function addUserMessage(container, text, attached = []) {
+  const files = attached.length
+    ? el('div', { class: 'msg-files' }, attached.map((a) => el('span', { class: 'chip' }, `${a.kind === 'image' ? '🖼' : '📄'} ${a.name}`)))
+    : null;
+  const node = el('div', { class: 'msg user' }, el('div', { class: 'bubble' }, text, files));
   container.append(node);
   return node;
+}
+
+/* ---------------------------------------------------------- attachments on a question */
+
+const ATTACH_MAX = 4;
+const ATTACH_IMAGE_PX = 1400;          // images are scaled down in the browser before they're sent
+const ATTACH_FILE_TYPES = '.ipynb,.pdf,.docx,.py,.txt,.md,.csv,.tsv,.json,.r,.sql,.html,.js,.ts,.java,.c,.cpp,.h,.sh,.yaml,.yml,.log,.tex';
+
+function readAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error(`Couldn't read ${file.name}`));
+    reader.readAsDataURL(file);
+  });
+}
+
+/** An image as base64, scaled down so it's cheap to send (and to have the model read). */
+async function imageData(file) {
+  const url = await readAsDataUrl(file);
+  const img = new Image();
+  await new Promise((resolve, reject) => {
+    img.onload = resolve;
+    img.onerror = () => reject(new Error(`Couldn't read ${file.name}`));
+    img.src = url;
+  });
+  const scale = Math.min(1, ATTACH_IMAGE_PX / Math.max(img.naturalWidth, img.naturalHeight));
+  if (scale === 1 && file.size <= 1.5 * 1024 * 1024) return url.split(',')[1];
+  const canvas = el('canvas', { width: Math.round(img.naturalWidth * scale), height: Math.round(img.naturalHeight * scale) });
+  canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', 0.85).split(',')[1];
+}
+
+/** The paperclip, the chips under a question box, pasting and dropping. `form` is the <form> around the box. */
+function attachmentBox(form, textarea) {
+  let items = [];                      // { name, kind, data }
+  const strip = el('div', { class: 'attach-strip hidden' });
+  const input = el('input', { type: 'file', class: 'hidden', multiple: true, accept: `image/*,${ATTACH_FILE_TYPES}` });
+  const button = el('button', {
+    type: 'button', class: 'attach-btn', title: 'Attach an image or a file (you can also paste or drop one)',
+    'aria-label': 'Attach an image or a file', onclick: () => input.click(),
+  }, '📎');
+
+  function render() {
+    strip.replaceChildren(...items.map((a, i) => el('span', { class: 'chip' },
+      `${a.kind === 'image' ? '🖼' : '📄'} ${a.name}`,
+      el('button', { type: 'button', class: 'chip-x', title: 'Remove', 'aria-label': `Remove ${a.name}`, onclick: () => { items.splice(i, 1); render(); } }, '×'))));
+    strip.classList.toggle('hidden', !items.length);
+  }
+
+  async function add(files) {
+    for (const file of files) {
+      if (items.length >= ATTACH_MAX) { toast(`You can attach at most ${ATTACH_MAX} files`, true); break; }
+      const image = file.type.startsWith('image/');
+      if (file.size > (image ? 25 : 10) * 1024 * 1024) { toast(`${file.name} is too large`, true); continue; }
+      try {
+        const data = image ? await imageData(file) : (await readAsDataUrl(file)).split(',')[1];
+        items.push({ name: file.name || (image ? 'image.png' : 'file'), kind: image ? 'image' : 'file', data });
+      } catch (err) { toast(err.message, true); }
+    }
+    render();
+  }
+
+  input.addEventListener('change', () => { add([...input.files]); input.value = ''; });
+  textarea.addEventListener('paste', (ev) => {
+    const files = [...(ev.clipboardData ? ev.clipboardData.files : [])];
+    if (files.length) { ev.preventDefault(); add(files); }
+  });
+  for (const type of ['dragover', 'dragleave', 'drop']) {
+    form.addEventListener(type, (ev) => {
+      if (![...(ev.dataTransfer ? ev.dataTransfer.types : [])].includes('Files')) return;
+      ev.preventDefault();
+      form.classList.toggle('dropping', type === 'dragover');
+      if (type === 'drop') add([...ev.dataTransfer.files]);
+    });
+  }
+  form.prepend(strip, input);
+  return { button, strip, take: () => { const out = items; items = []; render(); return out; }, count: () => items.length };
 }
 
 /** Adds an assistant bubble showing a typing indicator; returns the body element to render into. */
@@ -287,7 +368,7 @@ function finishAssistant(body, text, sources, status, error) {
 
 /** Stream one question into `container`; returns { ok, conversationId, quota }. */
 async function askInto(container, payload, { scroller = null, onSettled = () => {} } = {}) {
-  addUserMessage(container, payload.message);
+  addUserMessage(container, payload.message, payload.attachments || []);
   const body = addAssistantMessage(container);
   const nearBottom = () => !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
   const toBottom = () => { if (scroller) scroller.scrollTop = scroller.scrollHeight; };
