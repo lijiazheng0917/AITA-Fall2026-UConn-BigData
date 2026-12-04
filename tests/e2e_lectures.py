@@ -30,7 +30,11 @@ def main() -> int:
     SHOTS.mkdir(exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="aita-e2e-lec-"))
     (work / "roster.csv").write_text("Name,NetID\nJane Doe,jdoe1\n", encoding="utf-8")
-    (work / "deck.pdf").write_bytes(make_pdf(["Gradient descent", "Learning rate", "Momentum"]))
+    (work / "deck.pdf").write_bytes(make_pdf([     # long enough to be indexed, and sharing words so answers cite several
+        "Gradient descent takes a step downhill along the gradient",
+        "The learning rate sets how big each gradient descent step is",
+        "Momentum lets gradient descent remember its previous step",
+    ]))
     server = start_server(work / "data")
     problems: list[str] = []
     try:
@@ -107,6 +111,57 @@ def main() -> int:
             # ---- every chat is kept under "Ask"
             page.click(".tabs button[data-view=chat]")
             expect(page.locator(".conv-item")).to_have_count(3)
+
+            # ---- a cited slide is a card with its picture, and opens in Lectures at that page: also right after
+            #      a reload, before Lectures has been opened, and from the [n] in the answer's text
+            def slide_of(card) -> int:                                   # its picture is /api/slides/<deck>/<n>.jpg
+                return int(card.locator("img").get_attribute("src").rsplit("/", 1)[1].split(".")[0])
+
+            page.fill("#chat-input", "How big is each gradient descent step?")
+            page.click("#send-btn")
+            expect(page.locator("#messages .msg.assistant .md").last).to_contain_text("Demo mode", timeout=15000)
+            expect(page.locator("#send-btn")).to_be_enabled(timeout=15000)
+            page.reload()
+            expect(page.locator("#chat-view")).to_be_visible()
+            page.locator(".conv-item").first.click()
+            cards = page.locator("#messages .slide-card")
+            expect(cards.first).to_be_visible()
+            assert cards.count() >= 2, cards.count()
+            assert not page.locator("#messages details.source").count()   # no raw excerpts for slides any more
+            img = cards.first.locator("img")
+            img.scroll_into_view_if_needed()
+            page.wait_for_function("img => img.complete && img.naturalWidth > 0", arg=img.element_handle())
+            page.screenshot(path=str(SHOTS / "31-sources-as-slides.png"))
+            target = cards.last
+            want = slide_of(target)
+            target.click()
+            expect(page.locator("#lectures-view")).to_be_visible()
+            expect(page.locator("#slide-pos")).to_have_text(f"{want} / 3")
+            page.click(".tabs button[data-view=chat]")
+            cite = page.locator("#messages .msg.assistant sup.cite").first
+            n = cite.inner_text().strip("[]")
+            want = slide_of(page.locator(f"#messages .slide-card[data-ns~='{n}']"))
+            cite.click()
+            expect(page.locator("#lectures-view")).to_be_visible()
+            expect(page.locator("#slide-pos")).to_have_text(f"{want} / 3")
+
+            # ---- following a citation inside the slide panel's own chat turns the page but keeps the chat
+            ask("Where does gradient descent take a step?")
+            expect(page.locator("#slide-ask-btn")).to_be_enabled(timeout=15000)   # the sources come with the end
+            cards = chat.locator(".slide-card")
+            expect(cards.first).to_be_visible()
+            here = int(page.locator("#slide-pos").inner_text().split(" / ")[0])
+            other = next(i for i in range(cards.count()) if slide_of(cards.nth(i)) != here)
+            want = slide_of(cards.nth(other))
+            cards.nth(other).click()
+            expect(page.locator("#slide-pos")).to_have_text(f"{want} / 3")
+            expect(chat.locator(".msg.assistant")).to_have_count(1)                # the answer is still there
+            ask("And how does this slide fit in?")                                # a follow-up says where it is now
+            expect(chat.locator(".slide-tag")).to_have_count(2)
+            expect(chat.locator(".slide-tag").last).to_have_text(f"About slide {want}")
+            expect(chat.locator(".msg.assistant .md").last).to_contain_text("Demo mode", timeout=15000)
+            page.click("#slide-next" if want < 3 else "#slide-prev")             # turning the page still starts over
+            expect(chat.locator(".msg")).to_have_count(0)
             browser.close()
     finally:
         server.terminate()

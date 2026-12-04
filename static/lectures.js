@@ -13,6 +13,9 @@ const Lectures = (() => {
   let storageKey = 'aita-lectures';
   let onQuota = () => {};
   let saved = {};
+  let loaded = false;           // the deck list has arrived
+  let pending = null;           // a slide asked for before that: { hash, page }
+  let chatAt = null;            // the slide the chat's latest "About slide N" tag is about ("hash/page")
 
   function save() {
     try { localStorage.setItem(storageKey, JSON.stringify(saved)); } catch { /* storage full */ }
@@ -46,18 +49,18 @@ const Lectures = (() => {
 
   // ---------------------------------------------------------------- viewing
 
-  async function openDeck(deck, pageNum) {
+  async function openDeck(deck, pageNum, options = {}) {
     current = deck;
     renderList();
     $('#deck-title').textContent = deck.title;
     notes = {};
     questions = {};
-    show(pageNum || saved[deck.hash] || 1);
-    try {
-      const data = await api(`/api/slides/${deck.hash}/notes`);
-      notes = data.pages || {};
-      questions = data.questions || {};
-    } catch { notes = {}; questions = {}; }
+    show(pageNum || saved[deck.hash] || 1, options);
+    let data = {};
+    try { data = await api(`/api/slides/${deck.hash}/notes`); } catch { /* no notes */ }
+    if (current !== deck) return;                 // another deck was opened meanwhile
+    notes = data.pages || {};
+    questions = data.questions || {};
     renderNotes();
     saved.last = deck.hash;
     save();
@@ -77,11 +80,12 @@ const Lectures = (() => {
     }
   }
 
-  function show(n) {
+  /** Show page n. `keepChat`: following a citation in this panel's chat, so the answer stays put. */
+  function show(n, { keepChat = false } = {}) {
     if (!current) return;
     const next = Math.min(Math.max(1, n), current.pages);
     const shown = $('#slide-img').dataset.shown;
-    if (shown !== `${current.hash}/${next}`) resetChat();          // a different slide: a fresh chat
+    if (shown !== `${current.hash}/${next}` && !keepChat) resetChat();   // a different slide: a fresh chat
     $('#slide-img').dataset.shown = `${current.hash}/${next}`;
     page = next;
     const img = $('#slide-img');
@@ -107,6 +111,7 @@ const Lectures = (() => {
   function resetChat() {
     chatEpoch += 1;
     conversationId = null;
+    chatAt = null;
     const box = $('#slide-chat');
     box.replaceChildren(el('div', { class: 'muted small chat-intro' },
       'Ask anything about this slide. Each slide starts a new chat; your earlier chats are saved under "Ask".'));
@@ -122,8 +127,13 @@ const Lectures = (() => {
     busy = true;
     $('#slide-ask-btn').disabled = true;
     const box = $('#slide-chat');
-    const first = !!box.querySelector('.chat-intro');
-    if (first) box.replaceChildren(el('div', { class: 'slide-tag' }, `About slide ${page}`));
+    const here = `${current.hash}/${page}`;
+    if (box.querySelector('.chat-intro')) box.replaceChildren(el('div', { class: 'slide-tag' }, `About slide ${page}`));
+    else if (chatAt && chatAt !== here) {         // the chat moved to another slide by following a citation
+      const otherDeck = chatAt.split('/')[0] !== current.hash;
+      box.append(el('div', { class: 'slide-tag' }, otherDeck ? `About ${current.title}, slide ${page}` : `About slide ${page}`));
+    }
+    chatAt = here;
     const result = await askInto(box, {
       message: text, conversation_id: conversationId, focus: { source: current.path, page }, attachments: attached,
     }, {
@@ -220,15 +230,32 @@ const Lectures = (() => {
       toast(err.message, true);
       decks = [];
     }
+    loaded = true;
     renderList();
-    if (decks.length) {
-      const last = decks.find((d) => d.hash === saved.last) || decks[0];
-      openDeck(last);
-    } else {
+    const wanted = pending && decks.find((d) => d.hash === pending.hash);
+    if (pending && !wanted) toast('That lecture is no longer in the course materials.', true);
+    if (wanted) openDeck(wanted, pending.page);
+    else if (decks.length) openDeck(decks.find((d) => d.hash === saved.last) || decks[0]);
+    pending = null;
+    if (!decks.length) {
       $('#slide-pos').textContent = '';
       $('#slide-notes').replaceChildren(el('div', { class: 'muted small' }, 'The course staff hasn\'t uploaded any lecture slides yet.'));
     }
   }
 
-  return { start };
+  /** Open slide `pageNum` of the deck with this hash: from a cited source, here or on another page.
+      `keepChat` when the citation is in this panel's own chat. */
+  function openSlide(hash, pageNum, { keepChat = false } = {}) {
+    if (!loaded) { pending = { hash, page: pageNum }; return; }      // start() opens it once the list is here
+    const deck = decks.find((d) => d.hash === hash);
+    if (!deck) { toast('That lecture is no longer in the course materials.', true); return; }
+    if (current && current.hash === hash) show(pageNum, { keepChat });
+    else openDeck(deck, pageNum, { keepChat });
+    const stage = $('#slide-img').closest('.slide-stage');
+    stage.classList.remove('flash');
+    void stage.offsetWidth;                         // restart the highlight if it's still running
+    stage.classList.add('flash');
+  }
+
+  return { start, openSlide };
 })();

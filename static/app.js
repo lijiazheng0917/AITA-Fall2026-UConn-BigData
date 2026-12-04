@@ -367,6 +367,12 @@ async function init() {
   });
   $('#toggle-sidebar').addEventListener('click', () => $('#sidebar').classList.toggle('open'));
   resizableList($('#chat-view'), 'aita-list-w:chat', 420);
+  // A cited lecture slide opens in "Lectures". Following one from the slide panel's own chat keeps that chat.
+  setSlideOpener((slide, from) => {
+    const inLectures = !!from?.closest('#lectures-view');
+    if (!inLectures) switchView('lectures');
+    Lectures.openSlide(slide.deck, slide.page, { keepChat: inLectures });
+  });
   // A panel that opens over the page on a small screen starts below the top bar, however many rows it wraps to
   const topbar = $('#app-view .topbar');
   new ResizeObserver(() => document.documentElement.style.setProperty('--topbar-h', `${topbar.offsetHeight}px`)).observe(topbar);

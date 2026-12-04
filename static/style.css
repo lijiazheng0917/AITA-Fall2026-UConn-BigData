@@ -135,6 +135,24 @@ label > input, label > textarea, label > select { margin-top: 4px; color: var(--
 .source summary { cursor: pointer; color: #374151; }
 .source.flash { background: #fff3c4; transition: background .6s; }
 .snippet { white-space: pre-wrap; background: #f8f9fc; border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin: 6px 0; max-height: 240px; overflow-y: auto; font-size: 13px; }
+/* a cited lecture slide: a card with the slide's picture, which opens the slide in Lectures */
+.slide-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; margin: 6px 0 8px; }
+.slide-card {
+  display: flex; flex-direction: column; padding: 0; text-align: left; white-space: normal; line-height: 1.35;
+  background: #fff; color: var(--text); text-decoration: none; border: 1px solid var(--border); border-radius: 8px;
+  overflow: hidden; box-shadow: 0 1px 2px rgba(17, 24, 39, .05); transition: border-color .15s, box-shadow .15s;
+}
+.slide-card:hover { background: #fff; border-color: #93b4f5; box-shadow: 0 3px 10px rgba(37, 99, 235, .14); }
+.slide-card img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #f3f5f9; border-bottom: 1px solid var(--border); }
+.slide-card-text { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; padding: 6px 9px 7px; font-size: 12.5px; }
+.slide-card-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.slide-card-nums { color: var(--primary); font-weight: 600; }
+.slide-card-page { color: var(--muted); }
+.slide-card-open { color: var(--primary); }
+.slide-card:hover .slide-card-open { text-decoration: underline; }
+.slide-card.flash { border-color: #f5c84c; box-shadow: 0 0 0 3px #fff3c4; }
+.slide-stage.flash { animation: stage-flash 1.1s ease-out; }
+@keyframes stage-flash { from { box-shadow: 0 0 0 4px rgba(37, 99, 235, .4); } to { box-shadow: 0 0 0 4px rgba(37, 99, 235, 0); } }
 sup.cite { color: var(--primary); cursor: pointer; font-weight: 600; padding: 0 1px; }
 sup.cite:hover { text-decoration: underline; }
 

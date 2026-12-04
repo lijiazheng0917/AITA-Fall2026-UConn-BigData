@@ -151,6 +151,35 @@ def test_question_about_a_slide_pins_that_page(client, with_model):
     assert conv["title"].startswith("intro p.2: Why")
 
 
+def test_sources_from_a_deck_point_at_their_slide(client, with_model):
+    """A source that is a page of a lecture deck carries its slide, so the page can show it and open it in Lectures.
+    It's worked out when sources are sent (not stored), so a reopened conversation gets it too."""
+    staff_login(client)
+    upload_zip(client)
+    add_student(client)
+    login_student(client)
+    deck = client.get("/api/lectures").json()[0]
+    meta = chat_events_focus(client, "Why the largest value?", "CSE/Week-01/intro.pdf", 2)[0]
+    assert meta["sources"][0]["slide"] == {"deck": deck["hash"], "page": 2, "title": "intro"}
+    assert all("slide" not in s for s in meta["sources"] if not s["source"].endswith(".pdf"))
+
+    conv = client.get("/api/conversations").json()[0]
+    answer = client.get(f"/api/conversations/{conv['id']}").json()["messages"][-1]
+    assert answer["sources"][0]["slide"] == {"deck": deck["hash"], "page": 2, "title": "intro"}
+    from app import db
+    with db.get_conn() as conn:
+        stored = conn.execute("SELECT sources FROM messages WHERE role = 'assistant'").fetchone()["sources"]
+    assert '"slide"' not in stored
+
+    from app.main import _with_slides
+    assert _with_slides([{"n": 1, "source": "CSE/Week-01/intro.pdf", "location": "page 1 (2/2)"}])[0]["slide"]["page"] == 1
+    assert all("slide" not in s for s in _with_slides([
+        {"n": 1, "source": "CSE/Week-01/intro.pdf", "location": "page 3"},     # past the deck's last slide
+        {"n": 2, "source": "CSE/Week-01/old.pdf", "location": "page 1"},       # not (or no longer) a deck
+        {"n": 3, "source": "escape.md", "location": "text"},
+    ]))
+
+
 def chat_events_focus(c, message, source, page):
     r = c.post("/api/chat", json={"message": message, "focus": {"source": source, "page": page}})
     assert r.status_code == 200, r.text

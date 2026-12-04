@@ -421,6 +421,23 @@ async def list_conversations(request: Request):
     return [dict(r) for r in rows]
 
 
+PDF_PAGE = re.compile(r"page (\d+)\b")   # how a PDF excerpt's location reads: "page 12", or "page 12 (2/3)"
+
+
+def _with_slides(sources: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Mark each source that is a page of a lecture deck with that slide, so the page can show it and open it in
+    Lectures. Worked out when sources are sent, not stored, so old answers point at the decks as they are now."""
+    decks = {d["path"]: d for d in index_manager.meta.get("decks", [])}
+    out = []
+    for item in sources:
+        deck = decks.get(item.get("source"))
+        page = PDF_PAGE.match(item.get("location") or "")
+        if deck and page and 1 <= int(page.group(1)) <= deck["pages"]:
+            item = {**item, "slide": {"deck": deck["hash"], "page": int(page.group(1)), "title": deck["title"]}}
+        out.append(item)
+    return out
+
+
 def _messages_payload(conn: sqlite3.Connection, conv_id: int, admin: bool = False) -> list[dict[str, Any]]:
     rows = conn.execute(
         "SELECT * FROM messages WHERE conversation_id = ? ORDER BY id", (conv_id,)
@@ -429,7 +446,7 @@ def _messages_payload(conn: sqlite3.Connection, conv_id: int, admin: bool = Fals
     for r in rows:
         item = {
             "role": r["role"], "content": r["content"], "status": r["status"],
-            "sources": json.loads(r["sources"]) if r["sources"] else [], "created_at": r["created_at"],
+            "sources": _with_slides(json.loads(r["sources"])) if r["sources"] else [], "created_at": r["created_at"],
         }
         if admin:
             item.update(cost_usd=r["cost_usd"], model=r["model"],
@@ -527,7 +544,7 @@ async def _generate(
     error: str | None = None
     model_info: dict[str, Any] | None = None
     try:
-        await queue.put({"type": "meta", "conversation_id": conv_id, "sources": sources})
+        await queue.put({"type": "meta", "conversation_id": conv_id, "sources": _with_slides(sources)})
         if not config.OPENROUTER_API_KEY:
             async for piece in _mock_answer(sources):
                 parts.append(piece)

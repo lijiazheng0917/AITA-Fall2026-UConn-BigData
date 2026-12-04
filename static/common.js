@@ -161,7 +161,8 @@ const CITE_RE = /\[(\d+(?:\s*[,，、]\s*\d+)*)\]/g;
 
 /** Turn "[2]" / "[1, 3]" in text (outside code and math) into clickable citation marks. */
 function linkCitations(container, sources, onClick) {
-  const valid = new Set(sources.map((s) => s.n));
+  const byN = new Map(sources.map((s) => [s.n, s]));
+  const valid = new Set(byN.keys());
   const used = new Set();
   const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
     acceptNode(node) {
@@ -184,7 +185,9 @@ function linkCitations(container, sources, onClick) {
       frag.append(text.slice(last, m.index));
       for (const n of nums) {
         used.add(n);
-        frag.append(el('sup', { class: 'cite', title: 'Show source', onclick: () => onClick(n) }, `[${n}]`));
+        const slide = byN.get(n).slide;
+        const title = slide ? `${slide.title}, slide ${slide.page}${slideOpener ? ' (opens in Lectures)' : ''}` : 'Show source';
+        frag.append(el('sup', { class: 'cite', title, onclick: (ev) => onClick(n, ev) }, `[${n}]`));
       }
       last = m.index + m[0].length;
     }
@@ -194,12 +197,47 @@ function linkCitations(container, sources, onClick) {
   return used;
 }
 
-/** The "Sources" list under an answer (only sources the answer actually cited). */
+/* A source that is a lecture slide opens in "Lectures" when it's clicked: the student page says how (app.js).
+   Without that (the admin page) it opens the slide's picture in a new tab. */
+let slideOpener = null;
+function setSlideOpener(fn) { slideOpener = fn; }
+
+/** A cited slide as a card with its picture; `ns` are the citation numbers that point at it. */
+function slideCard(slide, ns) {
+  const label = `${slide.title}, slide ${slide.page}`;
+  const url = `/api/slides/${slide.deck}/${slide.page}.jpg`;
+  const parts = [
+    el('img', { src: url, alt: '', loading: 'lazy', decoding: 'async' }),
+    el('span', { class: 'slide-card-text' },
+      el('span', { class: 'slide-card-title' }, slide.title),
+      el('span', { class: 'slide-card-nums' }, ns.map((n) => `[${n}]`).join(' ')),
+      el('span', { class: 'slide-card-page' }, `Slide ${slide.page}`),
+      el('span', { class: 'slide-card-open' }, slideOpener ? 'Open →' : 'Open ↗')),
+  ];
+  const common = { class: 'slide-card', dataset: { ns: ns.join(' ') } };
+  if (!slideOpener) return el('a', { ...common, href: url, target: '_blank', rel: 'noopener', title: label }, ...parts);
+  return el('button', {
+    ...common, type: 'button', title: `Open ${label} in Lectures`,
+    onclick: (ev) => slideOpener(slide, ev.currentTarget),
+  }, ...parts);
+}
+
+/** The "Sources" list under an answer (only sources the answer actually cited). Lecture slides are cards with the
+    slide's picture (one per slide, even when several excerpts of it were cited); other sources show their excerpt. */
 function renderSources(sources, used) {
   const cited = sources.filter((s) => used.has(s.n));
   if (!cited.length) return null;
   const box = el('div', { class: 'sources' }, el('div', { class: 'sources-title' }, 'Sources'));
-  for (const s of cited) {
+  const slides = new Map();
+  for (const s of cited.filter((c) => c.slide)) {
+    const key = `${s.slide.deck}/${s.slide.page}`;
+    if (!slides.has(key)) slides.set(key, { slide: s.slide, ns: [] });
+    slides.get(key).ns.push(s.n);
+  }
+  if (slides.size) {
+    box.append(el('div', { class: 'slide-cards' }, [...slides.values()].map(({ slide, ns }) => slideCard(slide, ns))));
+  }
+  for (const s of cited.filter((c) => !c.slide)) {
     box.append(el('details', { class: 'source', dataset: { n: s.n } },
       el('summary', {}, `[${s.n}] ${s.source} · ${s.location}`),
       el('div', { class: 'snippet' }, s.snippet)));
@@ -213,10 +251,12 @@ function renderAnswer(body, text, sources) {
   enhanceCode(body);
   const box = body.parentElement;
   box.querySelector('.sources')?.remove();
-  const used = linkCitations(body, sources || [], (n) => {
-    const item = box.querySelector(`.source[data-n="${n}"]`);
+  const used = linkCitations(body, sources || [], (n, ev) => {
+    const slide = (sources || []).find((s) => s.n === n)?.slide;
+    if (slide && slideOpener) { slideOpener(slide, ev.currentTarget); return; }
+    const item = box.querySelector(`.source[data-n="${n}"], .slide-card[data-ns~="${n}"]`);
     if (!item) return;
-    item.open = true;
+    if (item.tagName === 'DETAILS') item.open = true;
     item.classList.add('flash');
     item.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     setTimeout(() => item.classList.remove('flash'), 1200);
