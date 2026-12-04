@@ -667,6 +667,131 @@ async def chat(body: ChatIn, request: Request):
     )
 
 
+# ======================================================================= practice notebooks (each person's own)
+
+MAX_PRACTICE_NOTEBOOKS = 200
+MAX_PRACTICE_CELLS_CHARS = 2_000_000
+DATA_FILE_URL = re.compile(r"/api/assignments/\d+/data/\d+")
+
+
+class PracticeCellIn(BaseModel):
+    type: Literal["code", "markdown"]
+    source: str = Field(default="", max_length=500_000)
+
+
+class DataFileIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    url: str = Field(max_length=300)
+
+
+class PracticeNotebookIn(BaseModel):
+    title: str = Field(default="Untitled", min_length=1, max_length=120)
+    cells: list[PracticeCellIn] = Field(default_factory=list, max_length=3000)
+    source: str | None = Field(default=None, max_length=400)   # e.g. "course:Week-03/lecture-6.ipynb"
+    data_files: list[DataFileIn] = Field(default_factory=list, max_length=50)
+
+
+class PracticeNotebookPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    cells: list[PracticeCellIn] | None = Field(default=None, max_length=3000)
+
+
+def _practice_owner(actor: Actor) -> tuple[str, tuple]:
+    """Students see only their own notebooks; course staff share one set (student_id NULL)."""
+    if actor.student is not None:
+        return "student_id = ?", (actor.student["id"],)
+    return "student_id IS NULL", ()
+
+
+def _cells_json(cells: list[PracticeCellIn]) -> str:
+    text = json.dumps([c.model_dump() for c in cells], ensure_ascii=False)
+    if len(text) > MAX_PRACTICE_CELLS_CHARS:
+        raise HTTPException(413, "This notebook is too large to save (over 2 MB of code and text).")
+    return text
+
+
+def _practice_row(actor: Actor, nb_id: int) -> sqlite3.Row:
+    where, args = _practice_owner(actor)
+    with db.get_conn() as conn:
+        row = conn.execute(f"SELECT * FROM practice_notebooks WHERE id = ? AND {where}", (nb_id, *args)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Notebook not found.")
+    return row
+
+
+def _practice_payload(row: sqlite3.Row, full: bool = False) -> dict[str, Any]:
+    out = {"id": row["id"], "title": row["title"], "source": row["source"], "updated_at": row["updated_at"]}
+    if full:
+        out.update(cells=json.loads(row["cells"]), data_files=json.loads(row["data_files"]))
+    return out
+
+
+@app.get("/api/practice/notebooks")
+async def list_practice_notebooks(request: Request):
+    actor = current_actor(request)
+    where, args = _practice_owner(actor)
+    with db.get_conn() as conn:
+        rows = conn.execute(f"SELECT * FROM practice_notebooks WHERE {where} ORDER BY updated_at DESC, id DESC",
+                            args).fetchall()
+    return [_practice_payload(r) for r in rows]
+
+
+@app.post("/api/practice/notebooks")
+async def create_practice_notebook(body: PracticeNotebookIn, request: Request):
+    """A new notebook, or the saved copy of a course/assignment notebook (one copy per source)."""
+    actor = current_actor(request)
+    where, args = _practice_owner(actor)
+    if any(not DATA_FILE_URL.fullmatch(f.url) for f in body.data_files):
+        raise HTTPException(400, "Unsupported data file.")
+    cells = _cells_json(body.cells)
+    with db.transaction() as conn:
+        if body.source:
+            existing = conn.execute(f"SELECT * FROM practice_notebooks WHERE source = ? AND {where}",
+                                    (body.source, *args)).fetchone()
+            if existing:
+                return {**_practice_payload(existing), "created": False}
+        if conn.execute(f"SELECT COUNT(*) FROM practice_notebooks WHERE {where}", args).fetchone()[0] >= MAX_PRACTICE_NOTEBOOKS:
+            raise HTTPException(400, f"You can keep up to {MAX_PRACTICE_NOTEBOOKS} notebooks; delete some you no longer need.")
+        nb_id = conn.execute(
+            "INSERT INTO practice_notebooks(student_id, title, source, cells, data_files) VALUES (?, ?, ?, ?, ?)",
+            (actor.student["id"] if actor.student is not None else None, body.title.strip() or "Untitled", body.source,
+             cells, json.dumps([f.model_dump() for f in body.data_files])),
+        ).lastrowid
+        row = conn.execute("SELECT * FROM practice_notebooks WHERE id = ?", (nb_id,)).fetchone()
+    return {**_practice_payload(row), "created": True}
+
+
+@app.get("/api/practice/notebooks/{nb_id}")
+async def get_practice_notebook(nb_id: int, request: Request):
+    return _practice_payload(_practice_row(current_actor(request), nb_id), full=True)
+
+
+@app.put("/api/practice/notebooks/{nb_id}")
+async def save_practice_notebook(nb_id: int, body: PracticeNotebookPatch, request: Request):
+    actor = current_actor(request)
+    _practice_row(actor, nb_id)
+    sets, args = ["updated_at = datetime('now')"], []
+    if body.title is not None:
+        sets.append("title = ?")
+        args.append(body.title.strip() or "Untitled")
+    if body.cells is not None:
+        sets.append("cells = ?")
+        args.append(_cells_json(body.cells))
+    with db.get_conn() as conn:
+        conn.execute(f"UPDATE practice_notebooks SET {', '.join(sets)} WHERE id = ?", (*args, nb_id))
+        row = conn.execute("SELECT * FROM practice_notebooks WHERE id = ?", (nb_id,)).fetchone()
+    return _practice_payload(row)
+
+
+@app.delete("/api/practice/notebooks/{nb_id}")
+async def delete_practice_notebook(nb_id: int, request: Request):
+    actor = current_actor(request)
+    _practice_row(actor, nb_id)
+    with db.get_conn() as conn:
+        conn.execute("DELETE FROM practice_notebooks WHERE id = ?", (nb_id,))
+    return {"ok": True}
+
+
 # ======================================================================= feedback & notebooks
 
 class FeedbackIn(BaseModel):

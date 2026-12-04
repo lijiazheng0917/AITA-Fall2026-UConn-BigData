@@ -40,10 +40,13 @@ const Assignments = (() => {
     }
   }
 
-  function practiceButton(title, cells) {
+  /** Opens the notebook in Python practice; the student's changes are kept there (one copy per `key`). */
+  function practiceButton(title, cells, key) {
     return el('button', {
       type: 'button', class: 'small',
-      onclick: () => window.openInPractice({ title, cells, dataFiles: current.data_files || [] }),
+      onclick: () => window.openInPractice({
+        title, cells, dataFiles: current.data_files || [], source: `assignment:${current.id}:${key}`,
+      }),
     }, 'Open in Python practice');
   }
 
@@ -94,7 +97,7 @@ const Assignments = (() => {
         el('h3', {}, 'AI feedback'),
         el('div', { class: 'feedback-card' }, feedback),
         el('details', { class: 'nb-details' }, el('summary', {}, 'Show your submitted notebook'), notebook),
-        el('div', { style: 'margin-top:10px' }, practiceButton(`${title} (your submission)`, part.cells))));
+        el('div', { style: 'margin-top:10px' }, practiceButton(`${title} (your submission)`, part.cells, `submission:${part.part}`))));
     }
     if (anyFeedback) {
       const opts = a.parts.length > 1 ? a.parts.map((p) => [p.part, p.part]) : null;
@@ -112,7 +115,7 @@ const Assignments = (() => {
       renderCells(notebook, h.cells);
       box.append(el('section', { class: 'card panel' },
         el('h2', {}, a.handouts.length > 1 ? h.name : a.title),
-        el('div', { style: 'margin-bottom:10px' }, practiceButton(h.name, h.cells)),
+        el('div', { style: 'margin-bottom:10px' }, practiceButton(`${a.title}: ${h.name}`, h.cells, `handout:${h.name}`)),
         notebook));
     }
     if (!a.handouts.length) box.append(el('p', { class: 'muted' }, 'The handout hasn\'t been uploaded.'));

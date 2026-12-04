@@ -115,6 +115,21 @@ CREATE TABLE IF NOT EXISTS grades (
     PRIMARY KEY (assignment_id, student_id)
 );
 
+-- Notebooks in the Python practice area, saved for their owner (a student, or the course staff when
+-- student_id is NULL): their own new notebooks, and their edited copies of course or assignment notebooks
+-- ("source" says which, e.g. "course:Week-03/lecture-6.ipynb"; NULL for a notebook they created).
+CREATE TABLE IF NOT EXISTS practice_notebooks (
+    id          INTEGER PRIMARY KEY,
+    student_id  INTEGER REFERENCES students(id) ON DELETE CASCADE,
+    title       TEXT NOT NULL,
+    source      TEXT,
+    cells       TEXT NOT NULL,                -- JSON: [{"type": "code" | "markdown", "source": "..."}]
+    data_files  TEXT NOT NULL DEFAULT '[]',   -- JSON: [{"name", "url"}] loaded into Python when it's opened
+    created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_practice_owner ON practice_notebooks(student_id, updated_at);
+
 CREATE TABLE IF NOT EXISTS exam_questions (
     id               INTEGER PRIMARY KEY,
     assignment_id    INTEGER NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,

@@ -1,6 +1,6 @@
 # AI TA
 
-A course-specific AI teaching assistant. Students sign in with their name and student ID, ask questions that the AI answers from your course materials (with clickable citations), and practice Python right in the browser. TAs and instructors manage the roster, budgets and materials, and read feedback and conversations, from an admin page.
+A course-specific AI teaching assistant. Students sign in with their student ID and a password, ask questions that the AI answers from your course materials (with clickable citations), and practice Python right in the browser. TAs and instructors manage the roster, budgets and materials, and read feedback and conversations, from an admin page.
 
 Screenshots are in [`docs/screenshots/`](docs/screenshots/).
 
@@ -12,7 +12,7 @@ Screenshots are in [`docs/screenshots/`](docs/screenshots/).
   Once a homework's feedback is released, questions also draw on the student's own submission and feedback when they relate to it (for example "what did I do wrong in hw2?"), never on anyone else's work.
 - **Budget**: each student has a dollar budget, and every question deducts its actual cost as reported by OpenRouter. By default students don't see the amount and only get a "usage limit reached" message if they run out. You can turn on a remaining-budget display in Settings.
 - **Feedback**: a feedback form, with an option to submit anonymously.
-- **Python practice**: a notebook-style editor that runs Python in the student's own browser ([Pyodide](https://pyodide.org)). It's free and puts no load on the server.
+- **Python practice**: a notebook-style editor that runs Python in the student's own browser ([Pyodide](https://pyodide.org)). It's free and puts no load on the server. A list on the left has the student's own notebooks (they can create, rename and delete them) and the course notebooks, grouped by folder. Everything is saved for the student automatically: their own notebooks, and their own copy of any course or assignment notebook they change (with "Revert to the original").
   - numpy, pandas, matplotlib, seaborn, scipy, scikit-learn, sympy, statsmodels and networkx are included.
   - Students can open your course notebooks, upload data files, and download their work as `.ipynb`.
   - "Ask the AI TA" copies a cell's code and error into the chat.

@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
   <link rel="stylesheet" href="/static/vendor/highlight/github.min.css">
   <link rel="stylesheet" href="/static/vendor/codemirror/codemirror.css">
-  <link rel="stylesheet" href="/static/style.css?v=5">
+  <link rel="stylesheet" href="/static/style.css?v=6">
 </head>
 <body>
   <!-- ============ sign in ============ -->
@@ -127,22 +127,31 @@
 
     <!-- Python practice -->
     <div id="practice-view" class="practice hidden">
-      <div class="practice-inner">
-        <div class="toolbar">
-          <button type="button" class="primary" id="py-run-all">▶ Run all</button>
-          <button type="button" id="py-add">+ Code cell</button>
-          <select id="py-notebooks" style="width:auto"><option value="">Open a course notebook…</option></select>
-          <button type="button" id="py-upload">Upload data file</button>
-          <input type="file" id="py-upload-input" multiple class="hidden">
-          <button type="button" id="py-download">Download .ipynb</button>
-          <button type="button" id="py-clear" class="ghost">Clear</button>
-          <button type="button" id="py-restart" class="ghost">Restart Python</button>
-          <span class="kernel-status"><span class="dot" id="py-dot"></span><span id="py-status">Python not started</span></span>
+      <aside id="nb-list" class="deck-list"></aside>
+      <main id="practice-main" class="practice-main">
+        <div class="practice-inner">
+          <div class="nb-head">
+            <input id="nb-title" class="nb-title" maxlength="120" spellcheck="false" aria-label="Notebook name" title="Click to rename">
+            <span id="nb-save" class="muted small"></span>
+            <span class="spacer"></span>
+            <button type="button" id="nb-revert" class="ghost small hidden">Revert to the original</button>
+            <button type="button" id="nb-delete" class="ghost small danger hidden">Delete notebook</button>
+          </div>
+          <div class="toolbar">
+            <button type="button" class="primary" id="py-run-all">▶ Run all</button>
+            <button type="button" id="py-add">+ Code cell</button>
+            <button type="button" id="py-upload">Upload data file</button>
+            <input type="file" id="py-upload-input" multiple class="hidden">
+            <button type="button" id="py-download">Download .ipynb</button>
+            <button type="button" id="py-clear" class="ghost">Clear</button>
+            <button type="button" id="py-restart" class="ghost">Restart Python</button>
+            <span class="kernel-status"><span class="dot" id="py-dot"></span><span id="py-status">Python not started</span></span>
+          </div>
+          <div class="practice-tip">Code runs right in your browser. numpy, pandas, matplotlib, seaborn, scipy, scikit-learn, sympy, statsmodels and networkx are available; the first import of a library takes a moment to download. Press Shift + Enter to run the current cell. Your notebooks are saved automatically.</div>
+          <div id="py-banner" class="py-banner hidden"></div>
+          <div id="cells"></div>
         </div>
-        <div class="practice-tip">Code runs right in your browser. numpy, pandas, matplotlib, seaborn, scipy, scikit-learn, sympy, statsmodels and networkx are available; the first import of a library takes a moment to download. Press Shift + Enter to run the current cell.</div>
-        <div id="py-banner" class="py-banner hidden"></div>
-        <div id="cells"></div>
-      </div>
+      </main>
     </div>
   </div>
 
@@ -170,9 +179,9 @@
   <script src="/static/vendor/codemirror/closebrackets.js"></script>
   <script src="/static/vendor/codemirror/comment.js"></script>
   <script src="/static/common.js?v=2"></script>
-  <script src="/static/practice.js?v=2"></script>
+  <script src="/static/practice.js?v=3"></script>
   <script src="/static/lectures.js?v=4"></script>
-  <script src="/static/assignments.js?v=5"></script>
+  <script src="/static/assignments.js?v=6"></script>
   <script src="/static/profile.js?v=3"></script>
   <script src="/static/app.js?v=4"></script>
 </body>
