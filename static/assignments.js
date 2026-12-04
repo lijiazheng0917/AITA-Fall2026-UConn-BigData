@@ -11,6 +11,7 @@ const Assignments = (() => {
   let busy = false;
   let epoch = 0;
   let onQuota = () => {};
+  let fitList = () => {};          // fits the assignment list to the page again (see resizableList)
 
   const NOTE_KIND = { '❌': ['err', 'Needs fixing'], '⚠️': ['warn', 'Partly right'], '💡': ['tip', 'Tip'] };
 
@@ -246,7 +247,7 @@ const Assignments = (() => {
     });
     $('#asg-new-chat').addEventListener('click', () => { resetChat(); input.focus(); });
     const view = $('#assignments-view');
-    const clampWidth = (w) => Math.min(Math.max(w, 300), Math.max(300, view.clientWidth - 230 - 480));
+    const clampWidth = (w) => Math.min(Math.max(w, 300), Math.max(300, view.clientWidth - $('#assignment-list').offsetWidth - 480));
     let width = 0;
     try {
       const w = Number(localStorage.getItem('aita-asg-ai-w'));
@@ -281,6 +282,7 @@ const Assignments = (() => {
     main().scrollTop = 0;
     const askable = canAsk(current);
     $('#assignments-view').classList.toggle('no-ai', !askable);
+    fitList();
     $('#asg-ai-title').textContent = current.mode === 'exam' ? `Ask about the ${current.title}` : 'Ask about your homework';
     resetChat();
     showContext();
@@ -288,6 +290,7 @@ const Assignments = (() => {
 
   async function start(options = {}) {
     onQuota = options.onQuota || onQuota;
+    fitList = resizableList($('#assignments-view'), 'aita-list-w:assignments', 480);
     setupAssistant();
     try {
       list = await api('/api/assignments');

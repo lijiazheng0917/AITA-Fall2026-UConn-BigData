@@ -433,6 +433,49 @@ function dragHandle(handle, axis, onMove, onDone, onReset) {
   handle.addEventListener('dblclick', () => { onReset(); onDone(); });
 }
 
+/** Widths of a grid's columns in px ([] if it isn't laid out as a grid at this window size). */
+function gridColumns(view) {
+  const cols = getComputedStyle(view).gridTemplateColumns;
+  if (!cols || cols === 'none') return [];
+  return cols.split(' ').map(parseFloat).filter((n) => !Number.isNaN(n));
+}
+
+const LIST_MIN = 160;
+const LIST_MAX = 480;
+
+/** Let a page's list on the left (conversations, slides, assignments, notebooks) be dragged wider or narrower by
+    its right edge, like the AI panels on the right. The page's grid sizes that column with `--list-w`; the width
+    is kept in localStorage under `key`, and the middle column always keeps at least `mainMin` px. Returns a
+    function that fits the list to the page again: call it when another column changes, like an AI panel opening. */
+function resizableList(view, key, mainMin) {
+  const handle = el('div', {
+    class: 'col-resizer list-resizer', role: 'separator', 'aria-orientation': 'vertical',
+    title: 'Drag to make this list wider or narrower (double-click to reset)',
+  });
+  view.append(handle);
+  let wanted = 0;                                  // 0: the width the stylesheet gives it
+  try { wanted = Number(localStorage.getItem(key)) || 0; } catch { /* ignore */ }
+  const fit = (width) => {
+    const others = gridColumns(view).slice(2).reduce((sum, w) => sum + w, 0);   // an AI panel on the right
+    const max = Math.max(LIST_MIN, Math.min(LIST_MAX, view.clientWidth - mainMin - others));
+    return Math.round(Math.min(Math.max(width, LIST_MIN), max));
+  };
+  const apply = () => {
+    if (!view.clientWidth) return;                 // hidden: the observer below fits it when it's shown
+    if (wanted) view.style.setProperty('--list-w', `${fit(wanted)}px`);
+    else view.style.removeProperty('--list-w');
+  };
+  dragHandle(handle, 'col', (e) => {
+    wanted = fit(e.clientX - view.getBoundingClientRect().left);
+    view.style.setProperty('--list-w', `${wanted}px`);
+  }, () => {
+    try { if (wanted) localStorage.setItem(key, String(wanted)); else localStorage.removeItem(key); } catch { /* ignore */ }
+  }, () => { wanted = 0; apply(); });
+  new ResizeObserver(apply).observe(view);         // the window changed size, or the page was shown
+  apply();
+  return apply;
+}
+
 /* ---------------------------------------------------------- notebooks, read-only */
 
 /** One notebook output: kind is text | stderr | error | html | markdown | png | jpeg. */

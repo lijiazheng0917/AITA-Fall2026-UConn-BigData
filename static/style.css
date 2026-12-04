@@ -96,7 +96,7 @@ label > input, label > textarea, label > select { margin-top: 4px; color: var(--
 .userbox { display: flex; align-items: center; gap: 8px; font-size: 14px; margin-left: auto; } /* stays on the right when the bar wraps */
 
 /* ---------- chat */
-.chat-layout { flex: 1; display: grid; grid-template-columns: 250px 1fr; min-height: 0; }
+.chat-layout { flex: 1; display: grid; grid-template-columns: var(--list-w, 250px) 1fr; min-height: 0; position: relative; }
 .sidebar { border-right: 1px solid var(--border); background: #fbfcfe; padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
 .conv-item {
   display: block; width: 100%; text-align: left; border: none; background: transparent; padding: 8px 10px;
@@ -153,8 +153,8 @@ sup.cite:hover { text-decoration: underline; }
 .copy-btn { position: absolute; top: 6px; right: 6px; font-size: 12px; padding: 2px 8px; opacity: .8; }
 
 /* ---------- Python practice: notebooks laid out like VS Code's notebook editor */
-.practice { flex: 1; display: grid; grid-template-columns: 230px minmax(0, 1fr) var(--ai-w, 360px); min-height: 0; }
-.practice.ai-closed { grid-template-columns: 230px minmax(0, 1fr); }
+.practice { flex: 1; display: grid; grid-template-columns: var(--list-w, 230px) minmax(0, 1fr) var(--ai-w, 360px); min-height: 0; position: relative; }
+.practice.ai-closed { grid-template-columns: var(--list-w, 230px) minmax(0, 1fr); }
 .practice.ai-closed .code-ai { display: none; }
 .practice-main { overflow-y: auto; padding: 14px 22px 80px; min-height: 0; background: #fff; }
 .practice-inner { max-width: 1000px; margin: 0 auto; display: flex; flex-direction: column; gap: 6px; }
@@ -250,6 +250,8 @@ sup.cite:hover { text-decoration: underline; }
 .code-ai { position: relative; border-left: 1px solid var(--border); background: #fff; display: flex; flex-direction: column; min-height: 0; padding: 10px 14px 12px; }
 .ai-context { font-size: 12.5px; color: var(--muted); background: #f5f6f9; border-radius: 6px; padding: 6px 9px; margin-bottom: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .code-ai .side-chat-head h3 { font-size: 15px; font-weight: 650; margin: 0; }
+.head-actions { display: flex; gap: 6px; }
+.ai-close { display: none; }      /* only when the panel opens over the notebook (small windows) */
 .ai-context strong { color: var(--text); font-weight: 600; }
 .ai-context code { font-size: 12px; color: var(--text); }
 
@@ -296,6 +298,7 @@ textarea.prompt { min-height: 300px; font-family: var(--mono); font-size: 13px; 
 
 @media (max-width: 760px) {
   .chat-layout { grid-template-columns: 1fr; }
+  .list-resizer { display: none; }   /* the lists stack above the page, or slide in */
   .sidebar { display: none; position: fixed; top: 0; bottom: 0; left: 0; width: 260px; z-index: 40; box-shadow: var(--shadow); }
   .sidebar.open { display: flex; }
   .quota { min-width: 120px; }
@@ -314,9 +317,10 @@ textarea.prompt { min-height: 300px; font-family: var(--mono); font-size: 13px; 
 }
 @media (min-width: 761px) { #toggle-sidebar { display: none; } }
 @media (max-width: 1150px) {
-  .practice, .practice.ai-closed { grid-template-columns: 200px minmax(0, 1fr); }
-  .code-ai { position: fixed; right: 0; top: 52px; bottom: 0; width: min(400px, 94vw); z-index: 30; box-shadow: var(--shadow); }
-  .code-ai .col-resizer { display: none; }
+  .practice, .practice.ai-closed { grid-template-columns: var(--list-w, 200px) minmax(0, 1fr); }
+  .practice .code-ai { position: fixed; right: 0; top: var(--topbar-h, 52px); bottom: 0; width: min(400px, 94vw); z-index: 30; box-shadow: var(--shadow); }
+  .practice .code-ai .col-resizer { display: none; }
+  .practice .ai-close { display: inline-block; }   /* the panel covers the "AI assistant" button */
 }
 
 /* ---------- small fixes */
@@ -326,7 +330,7 @@ ul.warn { padding: 10px 14px 10px 32px; }
 .out-html { overflow-x: auto; }
 
 /* ---------- lectures: slides page by page */
-.lectures { flex: 1; display: grid; grid-template-columns: 230px minmax(0, 1fr) var(--side-w, 380px); min-height: 0; }
+.lectures { flex: 1; display: grid; grid-template-columns: var(--list-w, 230px) minmax(0, 1fr) var(--side-w, 380px); min-height: 0; position: relative; }
 .deck-list { border-right: 1px solid var(--border); background: #fbfcfe; padding: 10px; overflow-y: auto; }
 .deck-group { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; margin: 12px 6px 4px; }
 .deck-group:first-child { margin-top: 2px; }
@@ -351,6 +355,9 @@ ul.warn { padding: 10px 14px 10px 32px; }
 /* drag handles: the panel's left edge (width) and the bar between the notes and the chat (height) */
 .col-resizer { position: absolute; left: -5px; top: 0; bottom: 0; width: 9px; cursor: col-resize; z-index: 5; touch-action: none; }
 .col-resizer:hover, .col-resizer.dragging { background: linear-gradient(90deg, transparent 3px, var(--primary) 3px, var(--primary) 6px, transparent 6px); }
+/* the list on the left of a page: its handle is placed on the left edge of the middle column, outside the
+   list itself, so it doesn't scroll away with the list */
+.list-resizer { grid-column: 2; grid-row: 1; }
 .row-resizer { flex: none; height: 10px; cursor: row-resize; position: relative; touch-action: none; border-top: 1px solid var(--border); background: #fbfcfe; }
 .row-resizer::after { content: ''; position: absolute; left: 50%; top: 3px; width: 40px; height: 4px; margin-left: -20px; border-radius: 2px; background: #c3cad8; }
 .row-resizer:hover, .row-resizer.dragging { background: #eef2fb; }
@@ -370,11 +377,11 @@ body.resizing-row, body.resizing-row * { cursor: row-resize !important; user-sel
 .saved-label { font-size: 11.5px; color: #8b93a6; font-style: italic; }
 
 @media (max-width: 1150px) {
-  .lectures { grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .lectures { grid-template-columns: var(--list-w, 200px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
   .slide-side { grid-column: 1 / -1; border-left: none; border-top: 1px solid var(--border); max-height: 45vh; flex-direction: row; }
   .side-notes { flex: 1 1 55%; border-bottom: none; border-right: 1px solid var(--border); }
   .side-chat { flex: 1 1 45%; }
-  .col-resizer, .row-resizer { display: none; }
+  .slide-side .col-resizer, .row-resizer { display: none; }
 }
 @media (max-width: 760px) {
   .lectures { display: flex; flex-direction: column; overflow-y: auto; }
@@ -386,8 +393,8 @@ body.resizing-row, body.resizing-row * { cursor: row-resize !important; user-sel
 }
 
 /* ---------- assignments */
-.assignments { flex: 1; display: grid; grid-template-columns: 210px minmax(0, 1fr) var(--asg-ai-w, 320px); min-height: 0; }
-.assignments.no-ai { grid-template-columns: 210px minmax(0, 1fr); }
+.assignments { flex: 1; display: grid; grid-template-columns: var(--list-w, 210px) minmax(0, 1fr) var(--asg-ai-w, 320px); min-height: 0; position: relative; }
+.assignments.no-ai { grid-template-columns: var(--list-w, 210px) minmax(0, 1fr); }
 .assignments.no-ai #asg-ai { display: none; }
 .assignment-main { overflow-y: auto; padding: 16px 20px 40px; display: flex; flex-direction: column; gap: 14px; }
 .assignment-main > * { max-width: 1100px; width: 100%; margin-left: auto; margin-right: auto; }
@@ -435,8 +442,8 @@ body.resizing-row, body.resizing-row * { cursor: row-resize !important; user-sel
 .nb-empty { padding: 10px 12px; color: var(--muted); font-size: 13px; font-style: italic; background: repeating-linear-gradient(45deg, #fbfcfe, #fbfcfe 8px, #f4f6fa 8px, #f4f6fa 16px); }
 .nb-outputs { padding: 6px 4px 2px 12px; display: grid; gap: 6px; overflow-x: auto; }
 @media (max-width: 1150px) {
-  .assignments, .assignments.no-ai { grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
-  #asg-ai { grid-column: 1 / -1; height: 440px; border-left: none; border-top: 1px solid var(--border); }
+  .assignments, .assignments.no-ai { grid-template-columns: var(--list-w, 200px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  #asg-ai { grid-column: 1 / -1; height: min(440px, 45vh); border-left: none; border-top: 1px solid var(--border); }
   #asg-ai .col-resizer { display: none; }
 }
 @media (max-width: 760px) {

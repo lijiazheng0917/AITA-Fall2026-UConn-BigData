@@ -138,7 +138,7 @@ const Lectures = (() => {
     if (epoch === chatEpoch && result.conversationId) conversationId = result.conversationId;
   }
 
-  // ---------------------------------------------------------------- resizing the side panel
+  // ---------------------------------------------------------------- resizing the deck list and the side panel
 
   function draggable(handle, axis, onMove, onReset) {
     dragHandle(handle, axis, onMove, save, onReset);
@@ -150,7 +150,7 @@ const Lectures = (() => {
     if (!view.clientWidth) return;          // hidden (another tab is open): measure when it's shown again
     const layout = saved.layout || {};
     if (layout.side) {
-      const max = Math.max(300, view.clientWidth - 230 - 320);       // keep room for the deck list and the slide
+      const max = Math.max(300, view.clientWidth - $('#deck-list').offsetWidth - 320);   // keep room for the deck list and the slide
       view.style.setProperty('--side-w', `${Math.min(Math.max(layout.side, 300), max)}px`);
     } else {
       view.style.removeProperty('--side-w');
@@ -162,9 +162,10 @@ const Lectures = (() => {
   function setupResizers() {
     const view = $('#lectures-view');
     const side = $('#slide-side');
+    resizableList(view, 'aita-list-w:lectures', 320);
     draggable($('#side-resizer'), 'col', (e) => {
       const box = view.getBoundingClientRect();
-      const width = Math.min(Math.max(box.right - e.clientX, 300), Math.max(300, box.width - 230 - 320));
+      const width = Math.min(Math.max(box.right - e.clientX, 300), Math.max(300, box.width - $('#deck-list').offsetWidth - 320));
       saved.layout = { ...(saved.layout || {}), side: Math.round(width) };
       view.style.setProperty('--side-w', `${Math.round(width)}px`);
     }, () => { saved.layout = { ...(saved.layout || {}), side: null }; applyLayout(); });

@@ -366,6 +366,10 @@ async function init() {
     $('#chat-input').focus();
   });
   $('#toggle-sidebar').addEventListener('click', () => $('#sidebar').classList.toggle('open'));
+  resizableList($('#chat-view'), 'aita-list-w:chat', 420);
+  // A panel that opens over the page on a small screen starts below the top bar, however many rows it wraps to
+  const topbar = $('#app-view .topbar');
+  new ResizeObserver(() => document.documentElement.style.setProperty('--topbar-h', `${topbar.offsetHeight}px`)).observe(topbar);
   $('#logout-btn').addEventListener('click', logout);
   $('#feedback-btn').addEventListener('click', openFeedback);
   $('#feedback-cancel').addEventListener('click', () => $('#feedback-modal').classList.add('hidden'));

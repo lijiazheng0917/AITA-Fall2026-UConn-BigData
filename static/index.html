@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
   <link rel="stylesheet" href="/static/vendor/highlight/github.min.css">
   <link rel="stylesheet" href="/static/vendor/codemirror/codemirror.css">
-  <link rel="stylesheet" href="/static/style.css?v=12">
+  <link rel="stylesheet" href="/static/style.css?v=13">
 </head>
 <body>
   <!-- ============ sign in ============ -->
@@ -174,7 +174,10 @@
         <div id="ai-resizer" class="col-resizer" role="separator" aria-orientation="vertical" title="Drag to make this panel wider or narrower (double-click to reset)"></div>
         <div class="side-chat-head">
           <h3>Ask about your code</h3>
-          <button type="button" id="ai-new-chat" class="ghost small">New chat</button>
+          <div class="head-actions">
+            <button type="button" id="ai-new-chat" class="ghost small">New chat</button>
+            <button type="button" id="ai-close" class="ghost small ai-close" title="Close the AI assistant" aria-label="Close the AI assistant">✕</button>
+          </div>
         </div>
         <div id="ai-context" class="ai-context"></div>
         <div id="ai-chat" class="slide-chat"></div>
@@ -209,11 +212,11 @@
   <script src="/static/vendor/codemirror/matchbrackets.js"></script>
   <script src="/static/vendor/codemirror/closebrackets.js"></script>
   <script src="/static/vendor/codemirror/comment.js"></script>
-  <script src="/static/common.js?v=6"></script>
-  <script src="/static/practice.js?v=5"></script>
-  <script src="/static/lectures.js?v=6"></script>
-  <script src="/static/assignments.js?v=9"></script>
+  <script src="/static/common.js?v=7"></script>
+  <script src="/static/practice.js?v=6"></script>
+  <script src="/static/lectures.js?v=7"></script>
+  <script src="/static/assignments.js?v=10"></script>
   <script src="/static/profile.js?v=4"></script>
-  <script src="/static/app.js?v=8"></script>
+  <script src="/static/app.js?v=9"></script>
 </body>
 </html>

@@ -35,6 +35,7 @@ const Practice = (() => {
   let aiBusy = false;
   let aiEpoch = 0;
   let onQuota = () => {};
+  let fitList = () => {};          // fits the notebook list to the page again (see resizableList)
 
   // Small line icons (static markup), in the style of VS Code's notebook toolbar.
   const ICONS = {
@@ -817,6 +818,7 @@ const Practice = (() => {
 
   function setAiOpen(open) {
     $('#practice-view').classList.toggle('ai-closed', !open);
+    fitList();
     try { localStorage.setItem(`${storageKey}:ai`, open ? 'open' : 'closed'); } catch { /* storage full */ }
   }
 
@@ -836,6 +838,7 @@ const Practice = (() => {
     setAiOpen(open);
     $('#ai-toggle').addEventListener('click', () => setAiOpen($('#practice-view').classList.contains('ai-closed')));
     $('#ai-new-chat').addEventListener('click', () => { aiReset(); $('#ai-input').focus(); });
+    $('#ai-close').addEventListener('click', () => setAiOpen(false));
     const input = $('#ai-input');
     const attach = attachmentBox($('#ai-form'), input);
     $('#ai-form').insertBefore(attach.button, input);
@@ -850,7 +853,7 @@ const Practice = (() => {
       aiAsk(text, attach.take());
     });
     const view = $('#practice-view');
-    const clampWidth = (w) => Math.min(Math.max(w, 300), Math.max(300, view.clientWidth - 230 - 420));
+    const clampWidth = (w) => Math.min(Math.max(w, 300), Math.max(300, view.clientWidth - $('#nb-list').offsetWidth - 420));
     try {
       const w = Number(localStorage.getItem(`${storageKey}:aiw`));
       if (w) view.style.setProperty('--ai-w', `${clampWidth(w)}px`);
@@ -882,6 +885,7 @@ const Practice = (() => {
         c.gutter.textContent = '';
       }
     });
+    fitList = resizableList($('#practice-view'), 'aita-list-w:practice', 420);
     setupAssistant();
     $('#py-download').addEventListener('click', downloadNotebook);
     $('#py-upload').addEventListener('click', () => $('#py-upload-input').click());
