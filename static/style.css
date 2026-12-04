@@ -109,6 +109,9 @@ label > input, label > textarea, label > select { margin-top: 4px; color: var(--
 .welcome { padding: 18px 20px; }
 .welcome h2 { margin: 0 0 6px; font-size: 18px; }
 .welcome ul { margin: 6px 0 0; padding-left: 20px; }
+.welcome .examples li { margin: 2px 0; }
+.example-q { border: none; background: none; padding: 1px 0; color: var(--primary); text-align: left; white-space: normal; font: inherit; }
+.example-q:hover { text-decoration: underline; background: none; border: none; }
 .typing span { display: inline-block; width: 7px; height: 7px; margin-right: 4px; border-radius: 50%; background: #9aa3b5; animation: blink 1.2s infinite both; }
 .typing span:nth-child(2) { animation-delay: .2s; }
 .typing span:nth-child(3) { animation-delay: .4s; }

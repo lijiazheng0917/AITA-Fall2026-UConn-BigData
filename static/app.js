@@ -216,21 +216,57 @@ async function loadConversations() {
 
 function messagesBox() { return $('#messages-inner'); }
 
+/** Example questions for the welcome card, using the student's own homework and the latest lecture when known. */
+function exampleQuestions() {
+  const ex = state.examples || {};
+  const hw = ex.homework || 'my homework';
+  return [
+    `Why did I lose points on ${hw}?`,
+    `What did I do wrong in ${hw}, and how do I fix it?`,
+    ex.deck ? `I don't understand the "${ex.deck}" lecture. Can you explain the main ideas?`
+      : 'I don\'t understand this week\'s lecture. Can you explain the main ideas?',
+    'Why does my code give "KeyError: \'price\'"?',
+    'Can you help me review for the exam? What should I know about overfitting?',
+  ];
+}
+
+function examplesList() {
+  return el('ul', { class: 'examples' }, exampleQuestions().map((q) => el('li', {},
+    el('button', { type: 'button', class: 'example-q', title: 'Put this question in the box below', onclick: () => {
+      const input = $('#chat-input');
+      input.value = q;
+      autosize(input);
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    } }, q))));
+}
+
+/** Once: which homework the student submitted, and the latest lecture, to make the examples concrete. */
+async function loadExampleTopics() {
+  if (state.examples) return;
+  state.examples = {};
+  try {
+    const [assignments, decks] = await Promise.all([api('/api/assignments'), api('/api/lectures')]);
+    const homework = assignments.filter((a) => a.kind === 'homework' && a.submitted);
+    if (homework.length) state.examples.homework = homework[homework.length - 1].title;
+    if (decks.length) state.examples.deck = decks[decks.length - 1].title;
+  } catch { /* the general examples are fine */ }
+  const list = document.querySelector('.welcome .examples');
+  if (list) list.replaceWith(examplesList());
+}
+
 function showWelcome() {
   state.conversationId = null;
   const course = state.me.course_name || 'this course';
   messagesBox().replaceChildren(el('div', { class: 'card welcome' },
     el('h2', {}, `Hi! I'm the AI TA for ${course}.`),
-    el('div', {}, 'You can ask me about:'),
-    el('ul', {},
-      el('li', {}, 'a concept from class you didn\'t quite get'),
-      el('li', {}, 'where you\'re stuck on an assignment (I\'ll give hints, not answers)'),
-      el('li', {}, 'an error in your code you don\'t understand'),
-      el('li', {}, 'reviewing a topic before an exam')),
+    el('div', {}, 'You can ask me about your homework, the lectures, your code, or anything else in the course. For example:'),
+    examplesList(),
     el('div', { class: 'muted small', style: 'margin-top:8px' },
-      'Click the [1], [2] marks in an answer to see the course material it comes from. '
+      'Click an example to start with it. Click the [1], [2] marks in an answer to see the course material it comes from. '
       + 'To go through the slides page by page, open "Lectures".')));
   document.querySelectorAll('.conv-item').forEach((b) => b.classList.remove('active'));
+  loadExampleTopics();
 }
 
 async function openConversation(id) {
