@@ -22,9 +22,12 @@
       </div>
 
       <form id="student-form" autocomplete="on">
-        <label>Name<input id="login-name" name="name" autocomplete="name" required maxlength="100"></label>
         <label><span id="login-no-label">Student ID</span><input id="login-no" name="student_no" autocomplete="username" required maxlength="100"></label>
-        <button type="submit" class="primary">Sign in</button>
+        <label>Password<input id="login-student-password" name="password" type="password" autocomplete="current-password" required maxlength="200"></label>
+        <label id="login-confirm-row" class="hidden">Type the same password again<input id="login-confirm" type="password" autocomplete="new-password" maxlength="200"></label>
+        <p id="login-first" class="warn hidden"></p>
+        <button type="submit" id="student-submit" class="primary">Sign in</button>
+        <p id="login-first-hint" class="muted small" style="margin:0">First time here? Enter your <span class="id-label">Student ID</span> and choose a password of at least 8 characters. Forgot it? Ask your TA to reset it.</p>
         <p class="notice">Your questions are saved with your name. Course staff can read them to improve the course and prevent misuse, so please don't include personal information unrelated to the course. The AI can make mistakes; the instructor's announcements are authoritative for schedules and grading.</p>
       </form>
 
@@ -55,7 +58,7 @@
       </div>
       <a id="admin-link" class="hidden" href="/admin">Admin</a>
       <button id="feedback-btn" type="button" class="ghost hidden">Feedback</button>
-      <div class="userbox"><span id="user-name"></span><button id="logout-btn" type="button" class="ghost small">Sign out</button></div>
+      <div class="userbox"><span id="user-name"></span><button id="password-btn" type="button" class="ghost small hidden">Password</button><button id="logout-btn" type="button" class="ghost small">Sign out</button></div>
     </header>
 
     <!-- chat -->
@@ -143,6 +146,20 @@
       <div class="row-end">
         <button type="button" id="feedback-cancel" class="ghost">Cancel</button>
         <button type="submit" class="primary">Send</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="password-modal" class="modal hidden">
+    <form id="password-form" class="card modal-card">
+      <h2>Change your password</h2>
+      <label>Current password<input id="pw-current" type="password" autocomplete="current-password" required maxlength="200"></label>
+      <label>New password (at least 8 characters)<input id="pw-new" type="password" autocomplete="new-password" required maxlength="200"></label>
+      <label>New password again<input id="pw-confirm" type="password" autocomplete="new-password" required maxlength="200"></label>
+      <p id="pw-error" class="error hidden" style="margin:0"></p>
+      <div class="row-end">
+        <button type="button" id="pw-cancel" class="ghost">Cancel</button>
+        <button type="submit" class="primary">Change password</button>
       </div>
     </form>
   </div>

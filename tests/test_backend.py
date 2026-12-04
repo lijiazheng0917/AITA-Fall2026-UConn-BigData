@@ -70,10 +70,16 @@ def show_budget(c, on=True):
     assert r.status_code == 200 and r.json()["show_budget"] is on
 
 
+STUDENT_PASSWORD = "course-pass-123"
+
+
 def login_student(c, name="Jane Doe", no="2024001"):
+    """Sign in as a student (the name isn't part of sign-in); the first time, choose the password."""
     c.post("/api/logout")
-    r = c.post("/api/login", json={"name": name, "student_no": no})
-    assert r.status_code == 200, r.text
+    r = c.post("/api/login", json={"student_no": no, "password": STUDENT_PASSWORD})
+    if r.status_code == 200 and r.json().get("needs_password"):
+        r = c.post("/api/password/setup", json={"student_no": no, "password": STUDENT_PASSWORD})
+    assert r.status_code == 200 and r.json()["role"] == "student", r.text
 
 
 def wait_for_index(c, timeout=10.0):
@@ -276,11 +282,58 @@ def test_student_login_chat_and_history(client):
     assert client.get("/api/notebooks/..%2Fapp.db").status_code == 404
 
     client.post("/api/logout")
-    r = client.post("/api/login", json={"name": "JD", "student_no": "a2024001"})     # a nickname is fine
-    assert r.status_code == 200 and r.json()["name"] == "Doe, Jane"                  # the roster name is shown
-    client.post("/api/logout")
-    r = client.post("/api/login", json={"name": "Jane Doe", "student_no": "A2024009"})
+    r = client.post("/api/login", json={"student_no": "A2024009", "password": STUDENT_PASSWORD})
     assert r.status_code == 401 and "isn't on the class roster" in r.json()["detail"]
+
+
+def test_students_choose_their_own_password(client):
+    from fastapi.testclient import TestClient
+    from app import main
+
+    staff_login(client)
+    add_student(client, "Jane Doe", "abc12345")
+    client.post("/api/logout")
+
+    # First sign-in: no password yet, so the student chooses one.
+    r = client.post("/api/login", json={"student_no": "ABC12345", "password": "anything"})
+    assert r.status_code == 200 and r.json() == {"needs_password": True}
+    assert client.get("/api/me").json() == {"role": None}                           # not signed in yet
+    assert client.post("/api/password/setup", json={"student_no": "abc12345", "password": "short"}).status_code == 400
+    assert client.post("/api/password/setup", json={"student_no": "abc12345", "password": "ABC12345"}).status_code == 400
+    r = client.post("/api/password/setup", json={"student_no": "abc12345", "password": "my secret pw"})
+    assert r.status_code == 200 and r.json()["name"] == "Jane Doe"
+
+    # Nobody can choose it again, and only the right password works.
+    client.post("/api/logout")
+    assert client.post("/api/password/setup", json={"student_no": "abc12345", "password": "attacker pw"}).status_code == 409
+    r = client.post("/api/login", json={"student_no": "abc12345", "password": "wrong password"})
+    assert r.status_code == 401 and "Wrong password" in r.json()["detail"]
+    assert client.post("/api/login", json={"student_no": "abc12345", "password": "my secret pw"}).status_code == 200
+
+    # Changing it keeps this browser signed in and signs out the others.
+    other = TestClient(main.app)
+    assert other.post("/api/login", json={"student_no": "abc12345", "password": "my secret pw"}).status_code == 200
+    bad = client.post("/api/password/change", json={"current_password": "not it at all", "new_password": "new secret 1"})
+    assert bad.status_code == 400
+    assert client.post("/api/password/change", json={"current_password": "my secret pw", "new_password": "new secret 1"}).status_code == 200
+    assert client.get("/api/me").json()["role"] == "student" and other.get("/api/me").json() == {"role": None}
+    assert other.post("/api/login", json={"student_no": "abc12345", "password": "my secret pw"}).status_code == 401
+    assert other.post("/api/login", json={"student_no": "abc12345", "password": "new secret 1"}).status_code == 200
+
+    # The TA sees who has a password and can reset it: the student is signed out and chooses again.
+    staff_login(client)
+    jane = client.get("/api/admin/students").json()["students"][0]
+    assert jane["password_set"] and jane["password_set_at"] and "password_hash" not in jane
+    assert client.post(f"/api/admin/students/{jane['id']}/reset-password").status_code == 200
+    assert other.get("/api/me").json() == {"role": None}
+    assert other.post("/api/login", json={"student_no": "abc12345", "password": "new secret 1"}).json() == {"needs_password": True}
+
+    # Ten wrong passwords lock that ID for a while, from any address.
+    assert other.post("/api/password/setup", json={"student_no": "abc12345", "password": "third secret"}).status_code == 200
+    other.post("/api/logout")
+    for _ in range(10):
+        other.post("/api/login", json={"student_no": "abc12345", "password": "a bad guess"})
+    assert other.post("/api/login", json={"student_no": "abc12345", "password": "third secret"}).status_code == 429
 
 
 def test_budget_exhausted_and_disabled(client):

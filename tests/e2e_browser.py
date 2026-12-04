@@ -29,6 +29,23 @@ SHOTS = Path(tempfile.gettempdir()) / "aita-e2e"
 PASSWORD = "e2e-staff-pass"
 
 
+STUDENT_PASSWORD = "e2e-student-pass"
+
+
+def student_login(page, netid: str, password: str = STUDENT_PASSWORD, shot=None) -> None:
+    """Sign in on the student form; the first time, confirm the new password."""
+    page.fill("#login-no", netid)
+    page.fill("#login-student-password", password)
+    page.click("#student-form button[type=submit]")
+    page.wait_for_selector("#app-view:not(.hidden), #login-confirm-row:not(.hidden)")
+    if page.locator("#login-confirm-row").is_visible():
+        if shot:
+            shot()
+        page.fill("#login-confirm", password)
+        page.click("#student-form button[type=submit]")
+    page.wait_for_selector("#app-view:not(.hidden)")
+
+
 def start_server(data_dir: Path) -> subprocess.Popen:
     env = {**os.environ, "DATA_DIR": str(data_dir), "ADMIN_PASSWORD": PASSWORD, "OPENROUTER_API_KEY": ""}
     proc = subprocess.Popen(
@@ -114,9 +131,7 @@ def main() -> int:
             # ---- student
             page.click("#logout-btn")
             page.wait_for_url(BASE + "/")
-            page.fill("#login-name", "Jane Doe")
-            page.fill("#login-no", "2024001")
-            page.click("#student-form button[type=submit]")
+            student_login(page, "2024001", shot=lambda: shot("05b-first-sign-in"))
             expect(page.locator("#app-view")).to_be_visible()
             expect(page.locator("#quota")).to_be_hidden()   # budgets are hidden from students by default
             expect(page.locator(".welcome")).to_be_visible()

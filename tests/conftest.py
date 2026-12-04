@@ -27,7 +27,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ADMIN_PASSWORD", STAFF_PASSWORD)
     search.index_manager.__init__()
     main.ACTIVE.clear()
-    for limiter in (security.student_login_limiter, security.staff_login_limiter, security.feedback_limiter):
+    for limiter in (security.student_login_limiter, security.staff_login_limiter, security.feedback_limiter,
+                    security.password_limiter):
         limiter._hits.clear()
     llm._models_cache.update(at=0.0, data=[])
     with TestClient(main.app) as c:

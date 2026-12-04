@@ -15,6 +15,8 @@ CREATE TABLE IF NOT EXISTS students (
     budget_usd  REAL,                      -- NULL means "use the default budget"
     spent_usd   REAL NOT NULL DEFAULT 0,
     disabled    INTEGER NOT NULL DEFAULT 0,
+    password_hash    TEXT,                 -- NULL until the student chooses a password at first sign-in
+    password_set_at  TEXT,
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -172,3 +174,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
     columns = {r["name"] for r in conn.execute("PRAGMA table_info(assignments)")}
     if "rubric" not in columns:
         conn.execute("ALTER TABLE assignments ADD COLUMN rubric TEXT NOT NULL DEFAULT ''")
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(students)")}
+    if "password_hash" not in columns:
+        conn.execute("ALTER TABLE students ADD COLUMN password_hash TEXT")
+        conn.execute("ALTER TABLE students ADD COLUMN password_set_at TEXT")
+        # Sign-in now needs a password: end the sessions started without one.
+        conn.execute("DELETE FROM sessions WHERE kind = 'student'")

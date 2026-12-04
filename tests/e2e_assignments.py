@@ -13,7 +13,7 @@ from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
-from e2e_browser import BASE, PASSWORD, SHOTS, start_server  # noqa: E402
+from e2e_browser import BASE, PASSWORD, SHOTS, start_server, student_login  # noqa: E402
 from test_assignments import PART1, PART2, gradebook_zip, make_docx  # noqa: E402
 
 
@@ -107,9 +107,7 @@ def main() -> int:
             # ---- Jane submitted: own work + feedback + ask
             page.click("#logout-btn")
             page.wait_for_url(BASE + "/")
-            page.fill("#login-name", "Jane Doe")
-            page.fill("#login-no", "jdoe1")
-            page.click("#student-form button[type=submit]")
+            student_login(page, "jdoe1")
             page.click(".tabs button[data-view=assignments]")
             expect(page.locator(".deck-item", has_text="Homework 3")).to_contain_text("Submitted")
             expect(page.locator(".feedback-card").first).to_contain_text("Nice forest")
@@ -129,9 +127,7 @@ def main() -> int:
             # ---- Lilian didn't submit: handout only, no help
             page.click("#logout-btn")
             page.wait_for_url(BASE + "/")
-            page.fill("#login-name", "Lil")                     # any name works; only the NetID is checked
-            page.fill("#login-no", "llate2")
-            page.click("#student-form button[type=submit]")
+            student_login(page, "llate2")
             page.click(".tabs button[data-view=assignments]")
             expect(page.locator(".deck-item", has_text="Homework 3")).to_contain_text("Not submitted")
             expect(page.locator(".notice-panel")).to_contain_text("only the original assignment")

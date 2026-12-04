@@ -19,7 +19,7 @@ function setRole(role) {
   $('#student-form').classList.toggle('hidden', staff);
   $('#staff-form').classList.toggle('hidden', !staff);
   $('#login-error').classList.add('hidden');
-  (staff ? $('#login-password') : $('#login-name')).focus();
+  (staff ? $('#login-password') : $('#login-no')).focus();
 }
 
 function showLoginError(message) {
@@ -46,11 +46,83 @@ async function submitLogin(ev, path, body) {
   }
 }
 
+/** Student sign-in: ID + password; the first time, the student chooses their password (typed twice). */
+function setFirstTime(on) {
+  $('#login-confirm-row').classList.toggle('hidden', !on);
+  $('#login-confirm').required = on;
+  $('#login-first').classList.toggle('hidden', !on);
+  $('#login-first-hint').classList.toggle('hidden', on);
+  $('#login-student-password').autocomplete = on ? 'new-password' : 'current-password';
+  $('#student-submit').textContent = on ? 'Create password and sign in' : 'Sign in';
+  if (!on) $('#login-confirm').value = '';
+}
+
+async function submitStudentLogin(ev) {
+  ev.preventDefault();
+  const button = $('#student-submit');
+  const studentNo = $('#login-no').value;
+  const password = $('#login-student-password').value;
+  const firstTime = !$('#login-confirm-row').classList.contains('hidden');
+  $('#login-error').classList.add('hidden');
+  button.disabled = true;
+  try {
+    if (firstTime) {
+      if (password !== $('#login-confirm').value) throw new Error('The two passwords don\'t match. Please type them again.');
+      state.me = await api('/api/password/setup', { method: 'POST', body: { student_no: studentNo, password } });
+      showApp();
+      return;
+    }
+    const r = await api('/api/login', { method: 'POST', body: { student_no: studentNo, password } });
+    if (r.needs_password) {
+      setFirstTime(true);
+      $('#login-first').textContent = 'Welcome! This is your first time signing in, so the password you typed will become '
+        + 'your password. Type it again below to confirm (at least 8 characters).';
+      $('#login-confirm').focus();
+      return;
+    }
+    state.me = r;
+    showApp();
+  } catch (err) {
+    showLoginError(err.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function submitPasswordChange(ev) {
+  ev.preventDefault();
+  const error = $('#pw-error');
+  error.classList.add('hidden');
+  const next = $('#pw-new').value;
+  if (next !== $('#pw-confirm').value) {
+    error.textContent = 'The two new passwords don\'t match.';
+    error.classList.remove('hidden');
+    return;
+  }
+  try {
+    await api('/api/password/change', { method: 'POST', body: { current_password: $('#pw-current').value, new_password: next } });
+    $('#password-modal').classList.add('hidden');
+    toast('Password changed');
+  } catch (err) {
+    if (err.status === 401) return logoutToLogin();
+    error.textContent = err.message;
+    error.classList.remove('hidden');
+  }
+}
+
+function openPasswordChange() {
+  $('#password-form').reset();
+  $('#pw-error').classList.add('hidden');
+  $('#password-modal').classList.remove('hidden');
+  $('#pw-current').focus();
+}
+
 function showLogin(config) {
   $('#app-view').classList.add('hidden');
   $('#login-view').classList.remove('hidden');
   $('#login-course').textContent = config.course_name || '';
   $('#login-no-label').textContent = config.id_label || 'Student ID';
+  document.querySelectorAll('.id-label').forEach((n) => { n.textContent = config.id_label || 'Student ID'; });
   const params = new URLSearchParams(location.search);
   setRole(params.get('role') === 'staff' ? 'staff' : 'student');
 }
@@ -93,6 +165,7 @@ function showApp() {
   $('#user-name').textContent = me.role === 'staff' ? 'Course staff (testing, no budget)' : me.name;
   $('#admin-link').classList.toggle('hidden', me.role !== 'staff');
   $('#feedback-btn').classList.toggle('hidden', me.role !== 'student');
+  $('#password-btn').classList.toggle('hidden', me.role !== 'student');
   renderQuota();
   loadConversations();
   showWelcome();
@@ -261,9 +334,8 @@ async function logout() {
 async function init() {
   $('#role-student').addEventListener('click', () => setRole('student'));
   $('#role-staff').addEventListener('click', () => setRole('staff'));
-  $('#student-form').addEventListener('submit', (ev) => submitLogin(ev, '/api/login', {
-    name: $('#login-name').value, student_no: $('#login-no').value,
-  }));
+  $('#student-form').addEventListener('submit', submitStudentLogin);
+  $('#login-no').addEventListener('input', () => setFirstTime(false));      // a different ID: start over
   $('#staff-form').addEventListener('submit', (ev) => submitLogin(ev, '/api/staff/login', {
     password: $('#login-password').value,
   }));
@@ -281,6 +353,10 @@ async function init() {
   $('#feedback-cancel').addEventListener('click', () => $('#feedback-modal').classList.add('hidden'));
   $('#feedback-modal').addEventListener('click', (ev) => { if (ev.target.id === 'feedback-modal') ev.target.classList.add('hidden'); });
   $('#feedback-form').addEventListener('submit', submitFeedback);
+  $('#password-btn').addEventListener('click', openPasswordChange);
+  $('#pw-cancel').addEventListener('click', () => $('#password-modal').classList.add('hidden'));
+  $('#password-modal').addEventListener('click', (ev) => { if (ev.target.id === 'password-modal') ev.target.classList.add('hidden'); });
+  $('#password-form').addEventListener('submit', submitPasswordChange);
 
   const input = $('#chat-input');
   input.addEventListener('input', () => autosize(input));

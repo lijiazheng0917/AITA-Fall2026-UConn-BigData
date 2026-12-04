@@ -116,7 +116,7 @@ TAB_RENDERERS.students = async function renderStudents() {
   const importPanel = panel('Import roster',
     el('p', { class: 'muted small' },
       `Excel (.xlsx) or CSV with a name column (or First Name + Last Name) and an ID column ("${idLabel}", "Student ID" or "NetID"); Canvas gradebook exports work too. `
-      + `The ID is what students type in the "${idLabel}" box to sign in. `
+      + `Students sign in with their ${idLabel} and a password they choose the first time they sign in; you can reset a password in the table below. `
       + `An optional "Budget" column (USD) sets individual budgets; everyone else gets the default of ${money(defaultBudget)} (change it in Settings). `
       + `Importing again updates students by ID and never deletes anyone.`),
     el('div', { class: 'form-row' }, fileInput, importBtn, el('button', { type: 'button', class: 'ghost', onclick: downloadTemplate }, 'Download template')),
@@ -182,6 +182,9 @@ TAB_RENDERERS.students = async function renderStudents() {
       el('td', {}, budgetInput, ' ', s.custom_budget ? null : el('span', { class: 'badge', title: 'Uses the default budget' }, 'default')),
       el('td', {}, money(s.remaining_usd)),
       el('td', {}, s.last_active ? formatTime(s.last_active) : '—'),
+      el('td', {}, s.password_set
+        ? el('span', { title: s.password_set_at ? `Set ${formatTime(s.password_set_at)}` : '' }, 'set')
+        : el('span', { class: 'muted' }, 'not yet')),
       el('td', {}, s.disabled ? el('span', { class: 'badge red' }, 'Disabled') : el('span', { class: 'badge blue' }, 'Active')),
       el('td', {},
         el('button', { type: 'button', class: 'small ghost', onclick: () => {
@@ -191,6 +194,11 @@ TAB_RENDERERS.students = async function renderStudents() {
         el('button', { type: 'button', class: 'small ghost', onclick: () => {
           if (confirm(`Reset ${s.name}'s spending to $0?`)) patch(s, { reset_spent: true }, `Reset ${s.name}'s spending`);
         } }, 'Reset spending'),
+        s.password_set ? el('button', { type: 'button', class: 'small ghost', onclick: async () => {
+          if (!confirm(`Reset ${s.name}'s password? They will be signed out and choose a new password the next time they sign in.`)) return;
+          try { await call(`/api/admin/students/${s.id}/reset-password`, { method: 'POST' }); toast(`Reset ${s.name}'s password`); await TAB_RENDERERS.students(); }
+          catch (err) { toast(err.message, true); }
+        } }, 'Reset password') : null,
         el('button', { type: 'button', class: 'small ghost danger', onclick: async () => {
           if (!confirm(`Remove ${s.name} (${s.student_no}) from the roster? Their conversations are kept but no longer show a name.`)) return;
           try { await call(`/api/admin/students/${s.id}`, { method: 'DELETE' }); toast(`Removed ${s.name}`); await TAB_RENDERERS.students(); }
@@ -205,7 +213,7 @@ TAB_RENDERERS.students = async function renderStudents() {
     search,
     data.students.length
       ? el('div', { class: 'table-wrap', style: 'margin-top:10px' }, el('table', { class: 'data' },
-        el('thead', {}, el('tr', {}, ['Name', idLabel, 'Questions', 'Spent', 'Budget (USD)', 'Left', 'Last active', 'Status', ''].map((h) => el('th', {}, h)))),
+        el('thead', {}, el('tr', {}, ['Name', idLabel, 'Questions', 'Spent', 'Budget (USD)', 'Left', 'Last active', 'Password', 'Status', ''].map((h) => el('th', {}, h)))),
         tbody))
       : el('p', { class: 'muted' }, 'The roster is empty. Import one so students can sign in.'));
 

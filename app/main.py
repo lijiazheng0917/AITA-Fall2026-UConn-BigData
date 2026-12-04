@@ -227,8 +227,18 @@ async def pyodide_file(path: str, request: Request):
 # ======================================================================= login
 
 class StudentLoginIn(BaseModel):
-    name: str = Field(min_length=1, max_length=100)
     student_no: str = Field(min_length=1, max_length=100)
+    password: str = Field(default="", max_length=200)
+
+
+class PasswordSetupIn(BaseModel):
+    student_no: str = Field(min_length=1, max_length=100)
+    password: str = Field(min_length=1, max_length=200)
+
+
+class PasswordChangeIn(BaseModel):
+    current_password: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=1, max_length=200)
 
 
 class StaffLoginIn(BaseModel):
@@ -241,25 +251,84 @@ async def public_config():
     return {"course_name": s.course_name, "id_label": s.id_label, "staff_login_enabled": bool(config.ADMIN_PASSWORD)}
 
 
-@app.post("/api/login")
-async def student_login(body: StudentLoginIn, request: Request, response: Response):
+def _roster_student(request: Request, raw_student_no: str) -> sqlite3.Row:
+    """The roster entry for a sign-in attempt; unknown and disabled IDs are refused."""
     ip = security.client_ip(request)
     if security.student_login_limiter.blocked(ip):
         raise HTTPException(429, "Too many failed attempts. Please try again in 10 minutes.")
-    student_no = roster.normalize_no(body.student_no)
     with db.get_conn() as conn:
-        student = conn.execute("SELECT * FROM students WHERE student_no = ?", (student_no,)).fetchone()
-    # Only the ID is checked against the roster. The name is free text: students may use a nickname.
+        student = conn.execute("SELECT * FROM students WHERE student_no = ?",
+                               (roster.normalize_no(raw_student_no),)).fetchone()
     if not student:
         security.student_login_limiter.record_failure(ip)
         label = settings_mod.load().id_label
         raise HTTPException(401, f"That {label} isn't on the class roster. Please check it; if it's correct, contact your TA.")
     if student["disabled"]:
         raise HTTPException(403, "Your account has been disabled by the course staff. Please contact your TA.")
+    return student
+
+
+def _start_student_session(request: Request, response: Response, student: sqlite3.Row) -> dict[str, Any]:
     token = security.create_session("student", student["id"], timedelta(days=config.STUDENT_SESSION_DAYS))
     security.set_cookie(response, request, security.STUDENT_COOKIE, token, config.STUDENT_SESSION_DAYS * 86400)
     security.clear_cookie(response, security.STAFF_COOKIE)
     return me_payload(Actor("student", student))
+
+
+@app.post("/api/login")
+async def student_login(body: StudentLoginIn, request: Request, response: Response):
+    """Student ID + password. A student without a password yet gets {"needs_password": true} and chooses one."""
+    student = _roster_student(request, body.student_no)
+    if not student["password_hash"]:
+        return {"needs_password": True}
+    if security.password_limiter.blocked(student["student_no"]):
+        raise HTTPException(429, "Too many wrong passwords for this ID. Please try again in 10 minutes.")
+    if not await asyncio.to_thread(security.verify_password, body.password, student["password_hash"]):
+        security.student_login_limiter.record_failure(security.client_ip(request))
+        security.password_limiter.record_failure(student["student_no"])
+        raise HTTPException(401, "Wrong password. If you've forgotten it, ask your TA to reset it.")
+    return _start_student_session(request, response, student)
+
+
+@app.post("/api/password/setup")
+async def student_first_password(body: PasswordSetupIn, request: Request, response: Response):
+    """First sign-in: the student chooses their own password (only while they don't have one)."""
+    student = _roster_student(request, body.student_no)
+    problem = security.password_problem(body.password, student["student_no"])
+    if problem:
+        raise HTTPException(400, problem)
+    hashed = await asyncio.to_thread(security.hash_password, body.password)
+    with db.get_conn() as conn:
+        cur = conn.execute("UPDATE students SET password_hash = ?, password_set_at = datetime('now') "
+                           "WHERE id = ? AND password_hash IS NULL", (hashed, student["id"]))
+    if cur.rowcount == 0:
+        security.student_login_limiter.record_failure(security.client_ip(request))
+        raise HTTPException(409, "This ID already has a password. Sign in with it, or ask your TA to reset it.")
+    return _start_student_session(request, response, student)
+
+
+@app.post("/api/password/change")
+async def student_change_password(body: PasswordChangeIn, request: Request):
+    actor = current_actor(request)
+    if actor.student is None:
+        raise HTTPException(400, "Course staff sign in with the shared staff password.")
+    student = actor.student
+    if security.password_limiter.blocked(student["student_no"]):
+        raise HTTPException(429, "Too many wrong passwords. Please try again in 10 minutes.")
+    if not await asyncio.to_thread(security.verify_password, body.current_password, student["password_hash"]):
+        security.password_limiter.record_failure(student["student_no"])
+        raise HTTPException(400, "Your current password isn't right.")
+    problem = security.password_problem(body.new_password, student["student_no"])
+    if problem:
+        raise HTTPException(400, problem)
+    hashed = await asyncio.to_thread(security.hash_password, body.new_password)
+    with db.get_conn() as conn:
+        conn.execute("UPDATE students SET password_hash = ?, password_set_at = datetime('now') WHERE id = ?",
+                     (hashed, student["id"]))
+        # Sign out everywhere else (this browser stays signed in).
+        conn.execute("DELETE FROM sessions WHERE student_id = ? AND token != ?",
+                     (student["id"], request.cookies.get(security.STUDENT_COOKIE) or ""))
+    return {"ok": True}
 
 
 @app.post("/api/staff/login")
@@ -1222,6 +1291,7 @@ async def admin_students(request: Request):
         students.append({
             "id": r["id"], "name": r["name"], "student_no": r["student_no"],
             "custom_budget": r["budget_usd"] is not None, "disabled": bool(r["disabled"]),
+            "password_set": r["password_hash"] is not None, "password_set_at": r["password_set_at"],
             "questions": r["questions"], "last_active": r["last_active"], **student_quota(r, s),
         })
     return {"default_budget_usd": s.default_budget_usd, "id_label": s.id_label, "students": students}
@@ -1313,6 +1383,18 @@ async def admin_update_student(student_id: int, body: StudentPatch, request: Req
                 raise HTTPException(404, "Student not found.")
             if body.disabled:
                 conn.execute("DELETE FROM sessions WHERE student_id = ?", (student_id,))
+    return {"ok": True}
+
+
+@app.post("/api/admin/students/{student_id}/reset-password")
+async def admin_reset_password(student_id: int, request: Request):
+    """Forget the student's password and sign them out; they choose a new one at their next sign-in."""
+    require_staff(request)
+    with db.get_conn() as conn:
+        cur = conn.execute("UPDATE students SET password_hash = NULL, password_set_at = NULL WHERE id = ?", (student_id,))
+        if cur.rowcount == 0:
+            raise HTTPException(404, "Student not found.")
+        conn.execute("DELETE FROM sessions WHERE student_id = ?", (student_id,))
     return {"ok": True}
 
 

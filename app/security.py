@@ -1,6 +1,7 @@
-"""Login sessions (random cookie tokens stored in SQLite) and a failed-login limiter."""
+"""Login sessions (random cookie tokens stored in SQLite), student passwords, and failed-login limiters."""
 from __future__ import annotations
 
+import hashlib
 import hmac
 import secrets
 import time
@@ -67,6 +68,38 @@ def check_staff_password(password: str) -> bool:
     return hmac.compare_digest(password.encode("utf-8"), config.ADMIN_PASSWORD.encode("utf-8"))
 
 
+# Student passwords: PBKDF2-SHA256 with a random salt (OWASP's recommended 600,000 iterations). It needs no
+# extra memory, so a whole class signing in at once is fine on a small server.
+PBKDF2_ITERATIONS = 600_000
+MIN_PASSWORD_LENGTH = 8
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, PBKDF2_ITERATIONS)
+    return f"pbkdf2_sha256${PBKDF2_ITERATIONS}${salt.hex()}${digest.hex()}"
+
+
+def verify_password(password: str, stored: str | None) -> bool:
+    try:
+        scheme, iterations, salt, digest = (stored or "").split("$")
+        if scheme != "pbkdf2_sha256":
+            return False
+        candidate = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), int(iterations))
+        return hmac.compare_digest(candidate.hex(), digest)
+    except ValueError:
+        return False
+
+
+def password_problem(password: str, student_no: str) -> str | None:
+    """Why a new password isn't acceptable, or None."""
+    if len(password) < MIN_PASSWORD_LENGTH:
+        return f"Choose a password of at least {MIN_PASSWORD_LENGTH} characters."
+    if password.strip().lower() == student_no.lower():
+        return "Your password can't be the same as your ID."
+    return None
+
+
 class FailureLimiter:
     """Blocks a key (an IP address) after too many failed attempts within a time window.
 
@@ -93,6 +126,7 @@ class FailureLimiter:
 
 
 student_login_limiter = FailureLimiter(30, 600)
+password_limiter = FailureLimiter(10, 600)       # wrong passwords per student ID, from any address
 staff_login_limiter = FailureLimiter(10, 600)
 
 
