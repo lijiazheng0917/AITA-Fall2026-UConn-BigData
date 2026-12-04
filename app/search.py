@@ -147,7 +147,8 @@ def material_files() -> list[tuple[str, Path]]:
         if any(part.startswith(".") or part == "__MACOSX" for part in rel.parts):
             continue
         out.append((rel.as_posix(), p))
-    return sorted(out, key=lambda item: natural_key(item[0]))
+    # Sort without extensions, so "DL-CNN.pdf" comes before "DL-CNN-2.pdf".
+    return sorted(out, key=lambda item: natural_key(str(Path(item[0]).with_suffix(""))))
 
 
 def deck_title(rel: str) -> str:

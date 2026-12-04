@@ -13,6 +13,7 @@ const Practice = (() => {
   let nextCellId = 1;
   let runSeq = 0;
   let execCount = 0;
+  let generation = 0;               // bumped on restart, so a running "Run all" stops
   const pending = new Map();        // run id -> { cell, resolve }
   const uploaded = new Map();       // file name -> ArrayBuffer (re-sent after a restart)
   let saveTimer = null;
@@ -38,6 +39,7 @@ const Practice = (() => {
   }
 
   function restart() {
+    generation += 1;
     if (worker) worker.terminate();
     failPending('Stopped: Python was restarted, so variables from earlier cells need to be run again.');
     execCount = 0;
@@ -170,11 +172,16 @@ const Practice = (() => {
   }
 
   async function runAll() {
+    // Keeps going after errors: lecture notebooks often raise errors on purpose to make a point.
+    const gen = generation;
+    let errors = 0;
     for (const cell of cells) {
       if (cell.type !== 'code') continue;
       const ok = await runCell(cell);
-      if (!ok) break;
+      if (generation !== gen) return;          // Python was restarted or stopped
+      if (!ok) errors += 1;
     }
+    if (errors) toast(`Done. ${errors} cell${errors === 1 ? '' : 's'} raised an error; scroll up to see why (some notebooks show errors on purpose).`);
   }
 
   function runAndAdvance(cell) {
