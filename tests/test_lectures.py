@@ -32,11 +32,15 @@ def with_model(monkeypatch):
     from app import config, llm
 
     monkeypatch.setattr(config, "OPENROUTER_API_KEY", "sk-test")
-    calls = {"complete": 0, "chat": []}
+    calls = {"complete": 0, "questions": 0, "chat": []}
 
     async def fake_complete(model, messages, max_tokens, reasoning_effort=None):
-        calls["complete"] += 1
         content = messages[-1]["content"]
+        if isinstance(content, str):                     # an example question, made from the slide's notes
+            calls["questions"] += 1
+            page = content.split("Study notes on slide ")[1].split(" ")[0]
+            return f'**Question:** "Why does slide {page} matter?"', {"cost": 0.00001}
+        calls["complete"] += 1
         assert content[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
         page = content[0]["text"].split("This is slide ")[1].split(" ")[0]
         return f"**What the slide shows** — notes for slide {page}.", {"cost": 0.0001}
@@ -92,7 +96,7 @@ def test_lectures_render_without_api_key(client):
     assert img.status_code == 200 and img.headers["content-type"] == "image/jpeg" and img.content[:2] == b"\xff\xd8"
     assert client.get(f"/api/slides/{digest}/3.jpg").status_code == 404
     assert client.get("/api/slides/not-a-hash/1.jpg").status_code == 404
-    assert client.get(f"/api/slides/{digest}/notes").json() == {"pages": {}}
+    assert client.get(f"/api/slides/{digest}/notes").json() == {"pages": {}, "questions": {}}
     client.post("/api/logout")
     assert client.get(f"/api/slides/{digest}/1.jpg").status_code == 401   # slides need a sign-in
 
@@ -103,15 +107,28 @@ def test_slide_notes_are_written_once_and_searchable(client, with_model):
     assert with_model["complete"] == 2
     deck = client.get("/api/lectures").json()[0]
     assert deck["notes"] == 2
-    notes = client.get(f"/api/slides/{deck['hash']}/notes").json()["pages"]
-    assert notes["2"].endswith("notes for slide 2.")
+    data = client.get(f"/api/slides/{deck['hash']}/notes").json()
+    assert data["pages"]["2"].endswith("notes for slide 2.")
+    assert data["questions"] == {"1": "Why does slide 1 matter?", "2": "Why does slide 2 matter?"}   # one per slide
     overview = client.get("/api/admin/overview").json()
-    assert overview["notes_cost_usd"] == pytest.approx(0.0002)
+    assert overview["notes_cost_usd"] == pytest.approx(0.00022)
 
-    # rebuilding reuses the cached notes instead of paying again
+    # rebuilding reuses the cached notes and questions instead of paying again
     client.post("/api/admin/reindex")
     wait_for_index(client)
-    assert with_model["complete"] == 2
+    assert with_model["complete"] == 2 and with_model["questions"] == 2
+
+    # a deck whose notes were written before example questions existed gets only the questions
+    from app import slides
+    path = slides.deck_dir(deck["hash"]) / "notes.json"
+    old = json.loads(path.read_text())
+    del old["questions"]
+    path.write_text(json.dumps(old))
+    assert client.get(f"/api/slides/{deck['hash']}/notes").json()["questions"] == {}
+    client.post("/api/admin/reindex")
+    wait_for_index(client)
+    assert with_model["complete"] == 2 and with_model["questions"] == 4
+    assert client.get(f"/api/slides/{deck['hash']}/notes").json()["questions"]["2"] == "Why does slide 2 matter?"
 
     # the notes are part of the searchable text for that page
     from app.search import index_manager
@@ -147,3 +164,13 @@ def test_notebook_flags_packages_the_browser_cannot_run(client):
     assert nbs == [{"name": "CSE/Week-09/rnn.ipynb", "title": "rnn", "folder": "CSE/Week-09", "unsupported": ["PyTorch"]}]
     nb = client.get("/api/notebooks/CSE%2FWeek-09%2Frnn.ipynb").json()
     assert nb["unsupported"] == ["PyTorch"] and nb["cells"][0]["outputs"] == []
+
+
+def test_example_questions_are_cleaned_up():
+    from app.slides import _clean_question
+    assert _clean_question('**Question:** "What does the shuffle step do?"\nmore') == "What does the shuffle step do?"
+    assert _clean_question("1. Why is HDFS block size so large?") == "Why is HDFS block size so large?"
+    assert _clean_question("Q: How does a combiner reduce traffic?") == "How does a combiner reduce traffic?"
+    assert _clean_question("Does decoding start after \\<EOS\\>?") == "Does decoding start after <EOS>?"
+    assert _clean_question("What does \\(W^l\\) map to, and why $x$?") == "What does W^l map to, and why x?"
+    assert _clean_question("\n\n") == "" and _clean_question("Why?") == ""

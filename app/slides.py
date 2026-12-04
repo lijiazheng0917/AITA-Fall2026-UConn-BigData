@@ -3,8 +3,10 @@
 Everything is cached by the PDF's content hash in DATA_DIR/slides/<hash>/:
   1.jpg, 2.jpg, ...   rendered pages
   pages.json          {"pages": N}
-  notes.json          {"version": V, "pages": {"1": "...", ...}, "cost_usd": X, "models": {...}}
-so re-uploading the same file never re-renders or re-pays for notes.
+  notes.json          {"version": V, "pages": {"1": "...", ...}, "questions": {"1": "...", ...},
+                       "cost_usd": X, "models": {...}}
+so re-uploading the same file never re-renders or re-pays for notes. "questions" holds one example question
+per slide (made from its notes), shown in the "Ask about this slide" box.
 """
 from __future__ import annotations
 
@@ -14,6 +16,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Callable
 
@@ -46,6 +49,18 @@ Write study notes for a student going through the slides on their own, in Markdo
 
 If the slide is only a title, agenda or section divider, just say what the section is about in one or two sentences.
 Ignore repeated headers and footers (course name, lecturer, page numbers). Write math in LaTeX ($...$). Keep it under 220 words."""
+
+
+QUESTION_SYSTEM = "You suggest questions that students might ask their TA about a lecture slide."
+
+QUESTION_PROMPT = """Study notes on slide {page} of {pages} of the lecture "{deck}":
+---
+{notes}
+---
+Write one question that a student studying this slide might ask their TA. Ask about the idea the slide teaches, \
+not its layout, headers or formatting; for a title, agenda or section slide, ask what that part of the lecture \
+covers. Make it natural, specific to this slide, at most 14 words, and plain text (no Markdown or LaTeX). \
+Reply with the question only."""
 
 
 def file_hash(path: Path) -> str:
@@ -97,7 +112,7 @@ def load_notes(digest: str) -> dict:
             return data
     except (FileNotFoundError, ValueError):
         pass
-    return {"version": NOTES_VERSION, "pages": {}, "cost_usd": 0.0, "models": {}}
+    return {"version": NOTES_VERSION, "pages": {}, "questions": {}, "cost_usd": 0.0, "models": {}}
 
 
 def _save_notes(digest: str, data: dict) -> None:
@@ -159,3 +174,55 @@ async def write_notes(
     if errors:
         log.warning("slide notes for %s: %d page(s) failed, e.g. %s", deck, len(errors), errors[0])
     return {int(k): v for k, v in data["pages"].items()}, errors
+
+
+def _clean_question(text: str) -> str:
+    """The first line of the reply, without quotes, list markers or a "Question:" label."""
+    line = next((l.strip() for l in text.splitlines() if l.strip()), "")
+    line = re.sub(r"^(?:[-*>#]+|\d+[.)])\s*", "", line)
+    line = re.sub(r"^\**(?:example question|question|q)\s*[:：]\**\s*", "", line, flags=re.I)
+    line = re.sub(r"\\[()\[\]]|\$", "", line)                      # LaTeX delimiters
+    line = re.sub(r"\\([\\`*_{}\[\]()#+\-.!<>|])", r"\1", line)     # Markdown escapes
+    line = line.replace("**", "").strip().strip('"“”\'`').strip()
+    return line[:160] if len(line) >= 8 else ""
+
+
+async def write_questions(
+    digest: str, deck: str, pages: int, model: str, progress: Callable[[int, int], None] | None = None,
+) -> tuple[dict[int, str], list[str]]:
+    """Write an example question for every slide that has notes but no question yet."""
+    data = load_notes(digest)
+    questions = data.setdefault("questions", {})
+    todo = [n for n in range(1, pages + 1) if str(n) in data["pages"] and str(n) not in questions]
+    errors: list[str] = []
+    done = 0
+    sem = asyncio.Semaphore(NOTES_CONCURRENCY)
+    lock = asyncio.Lock()
+
+    async def one(n: int) -> None:
+        nonlocal done
+        messages = [
+            {"role": "system", "content": QUESTION_SYSTEM},
+            {"role": "user", "content": QUESTION_PROMPT.format(page=n, pages=pages, deck=deck, notes=data["pages"][str(n)][:3000])},
+        ]
+        async with sem:
+            try:
+                text, usage = await llm.complete(model, messages, max_tokens=800, reasoning_effort="low")
+            except Exception as exc:
+                errors.append(f"page {n}: {exc}")
+                return
+        async with lock:
+            question = _clean_question(text)
+            if question:
+                questions[str(n)] = question
+            data["cost_usd"] = float(data.get("cost_usd", 0.0)) + llm.cost_from_usage(usage, None)
+            done += 1
+            if progress:
+                progress(done, len(todo))
+
+    if todo:
+        await asyncio.gather(*(one(n) for n in todo))
+        _save_notes(digest, data)
+    if errors:
+        log.warning("slide questions for %s: %d page(s) failed, e.g. %s", deck, len(errors), errors[0])
+    return {int(k): v for k, v in questions.items()}, errors

@@ -659,7 +659,8 @@ async def slide_notes(digest: str, request: Request):
     current_actor(request)
     if not slides.valid_digest(digest) or not index_manager.deck(digest):
         raise HTTPException(404, "Lecture not found.")
-    return {"pages": slides.load_notes(digest)["pages"]}
+    data = slides.load_notes(digest)
+    return {"pages": data["pages"], "questions": data.get("questions", {})}
 
 
 @app.get("/api/notebooks/{name:path}")

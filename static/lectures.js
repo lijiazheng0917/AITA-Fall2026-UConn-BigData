@@ -6,6 +6,7 @@ const Lectures = (() => {
   let current = null;           // the open deck
   let page = 1;
   let notes = {};               // page number (string) -> markdown
+  let questions = {};           // page number (string) -> an example question about that slide
   let conversationId = null;    // one conversation per open deck
   let busy = false;
   let storageKey = 'aita-lectures';
@@ -52,16 +53,21 @@ const Lectures = (() => {
     renderList();
     $('#deck-title').textContent = deck.title;
     notes = {};
+    questions = {};
     show(pageNum || saved[deck.hash] || 1);
     try {
-      notes = (await api(`/api/slides/${deck.hash}/notes`)).pages || {};
-    } catch { notes = {}; }
+      const data = await api(`/api/slides/${deck.hash}/notes`);
+      notes = data.pages || {};
+      questions = data.questions || {};
+    } catch { notes = {}; questions = {}; }
     renderNotes();
     saved.last = deck.hash;
     save();
   }
 
   function renderNotes() {
+    const example = questions[String(page)];
+    $('#slide-chat-input').placeholder = example ? `e.g. ${example}` : '';
     const box = $('#slide-notes');
     const text = notes[String(page)];
     if (text) {

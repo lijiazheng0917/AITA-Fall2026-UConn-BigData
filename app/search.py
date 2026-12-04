@@ -270,6 +270,13 @@ class IndexManager:
             if errors:
                 warnings.append(f"{rel}: notes failed for {len(errors)} slide(s) (e.g. {errors[0][:120]}). "
                                 "Rebuild the index to retry.")
+
+            def q_progress(done: int, total: int) -> None:
+                self.status["message"] = f"Suggesting questions: {rel} ({done}/{total})…"
+
+            _, q_errors = await slides.write_questions(digest, deck_title(rel), pages, s.model, q_progress)
+            if q_errors:
+                warnings.append(f"{rel}: example questions failed for {len(q_errors)} slide(s). Rebuild the index to retry.")
         elif s.slide_notes and config.OPENROUTER_API_KEY:
             warnings.append(f"The model {s.model} can't read images, so no slide notes were written.")
         else:
