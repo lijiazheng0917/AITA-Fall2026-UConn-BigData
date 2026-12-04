@@ -235,22 +235,28 @@ function slideCard(link, ns) {
   }, ...parts);
 }
 
-/** The icon, name and "where in it" of a source shown as a row. */
-function rowParts(s, ns) {
+/** How a source is described: an icon, its name ("Computation on Arrays: Broadcasting", "Your submission"), which
+    homework it belongs to if any, and where in it ("cells 19–22 (Broadcasting example 1)"). */
+function describe(s) {
   const link = s.link || {};
   const icon = link.type === 'assignment' ? (link.feedback ? '💬' : '📝')
     : link.type === 'notebook' || link.type === 'practice' || /\.ipynb$|^Your notebook/i.test(s.source) ? '📓' : '📄';
-  let name = link.type === 'notebook' ? link.title : s.source;
-  let where = s.location;
+  if (link.type === 'notebook') return { icon, name: link.title, of: '', where: s.location };
   if (link.type === 'assignment' && s.source.startsWith(`${link.title} — `)) {
     // "Homework 3 — your submission": what it is first (it's what matters in a narrow panel), then which homework
     const what = s.source.slice(link.title.length + 3);
-    name = what.charAt(0).toUpperCase() + what.slice(1);
-    where = `${link.title} · ${s.location}`;
+    return { icon, name: what.charAt(0).toUpperCase() + what.slice(1), of: link.title, where: s.location };
   }
+  return { icon, name: s.source, of: '', where: s.location };
+}
+
+/** The icon, name and "where in it" of a source shown as a row. */
+function rowParts(s, ns) {
+  const d = describe(s);
   return [
-    el('span', { class: 'source-icon', 'aria-hidden': 'true' }, icon),
-    el('span', { class: 'source-text' }, el('span', { class: 'source-name' }, name), el('span', { class: 'source-where' }, where)),
+    el('span', { class: 'source-icon', 'aria-hidden': 'true' }, d.icon),
+    el('span', { class: 'source-text' }, el('span', { class: 'source-name' }, d.name),
+      el('span', { class: 'source-where' }, d.of ? `${d.of} · ${d.where}` : d.where)),
     el('span', { class: 'source-nums' }, citeNums(ns)),
   ];
 }
@@ -262,6 +268,22 @@ function linkRow(s, ns) {
     type: 'button', class: 'source-row', dataset: { ns: ns.join(' ') }, title: `Open ${sourceLabel(s)} in ${place}`,
     onclick: (ev) => linkOpener(s.link, ev.currentTarget),
   }, ...rowParts(s, ns), el('span', { class: 'source-open' }, el('span', { class: 'source-place' }, place), ' →'));
+}
+
+/** Several places in the same source (sections of one notebook, say): its name once, then a chip for each place. */
+function linkGroup(items) {
+  const first = items[0].s;
+  const d = describe(first);
+  const place = PLACE[first.link.type];
+  return el('div', { class: 'source-group' },
+    el('div', { class: 'source-group-head' },
+      el('span', { class: 'source-icon', 'aria-hidden': 'true' }, d.icon),
+      el('span', { class: 'source-name' }, d.of ? `${d.name} · ${d.of}` : d.name),
+      el('span', { class: 'source-open' }, el('span', { class: 'source-place' }, `opens in ${place}`))),
+    el('div', { class: 'source-chips' }, items.map(({ s, ns }) => el('button', {
+      type: 'button', class: 'source-chip', dataset: { ns: ns.join(' ') }, title: `Open ${sourceLabel(s)} in ${place}`,
+      onclick: (ev) => linkOpener(s.link, ev.currentTarget),
+    }, el('span', { class: 'source-nums' }, citeNums(ns)), ' ', describe(s).where))));
 }
 
 /** A cited source with nowhere to open it (e.g. a course Markdown file): a row that shows its excerpt, formatted. */
@@ -276,22 +298,34 @@ function excerptRow(s, ns) {
 
 /** The "Sources" list under an answer (only sources the answer actually cited). Lecture slides are cards with the
     slide's picture; other sources are rows that open their place on the site, or show their excerpt. A place cited
-    through several excerpts (a slide in two pieces, say) is shown once, with all its numbers. */
+    through several excerpts (a slide in two pieces, say) is shown once with all its numbers, and several places in
+    one source (sections of a notebook) are shown under its name. */
 function renderSources(sources, used) {
   const cited = sources.filter((s) => used.has(s.n));
   if (!cited.length) return null;
-  const groups = new Map();
+  const places = new Map();
   for (const s of cited) {
-    const opens = s.link && (linkOpener || s.link.type === 'slide');
+    const opens = !!s.link && (!!linkOpener || s.link.type === 'slide');
     const key = opens ? JSON.stringify(s.link) : `n${s.n}`;
-    if (!groups.has(key)) groups.set(key, { s, ns: [], opens });
-    groups.get(key).ns.push(s.n);
+    if (!places.has(key)) places.set(key, { s, ns: [], opens });
+    places.get(key).ns.push(s.n);
   }
-  const all = [...groups.values()];
-  const slides = all.filter((g) => g.opens && g.s.link.type === 'slide');
   const box = el('div', { class: 'sources' }, el('div', { class: 'sources-title' }, 'Sources'));
-  if (slides.length) box.append(el('div', { class: 'slide-cards' }, slides.map((g) => slideCard(g.s.link, g.ns))));
-  for (const g of all.filter((x) => !slides.includes(x))) box.append(g.opens ? linkRow(g.s, g.ns) : excerptRow(g.s, g.ns));
+  const all = [...places.values()];
+  const slides = all.filter((p) => p.opens && p.s.link.type === 'slide');
+  if (slides.length) box.append(el('div', { class: 'slide-cards' }, slides.map((p) => slideCard(p.s.link, p.ns))));
+  const bySource = new Map();          // places that open, grouped by the source they're in (in order of citation)
+  for (const p of all.filter((x) => !slides.includes(x))) {
+    const d = describe(p.s);
+    const key = p.opens ? `${p.s.link.type}|${p.s.link.path || p.s.link.id || p.s.link.title}|${d.name}` : `n${p.s.n}`;
+    if (!bySource.has(key)) bySource.set(key, []);
+    bySource.get(key).push(p);
+  }
+  for (const items of bySource.values()) {
+    const p = items[0];
+    if (!p.opens) box.append(excerptRow(p.s, p.ns));
+    else box.append(items.length > 1 ? linkGroup(items) : linkRow(p.s, p.ns));
+  }
   return box;
 }
 

@@ -232,7 +232,7 @@ def main() -> int:
             shot("07b-practice-ask-ai")
             ai_sources = page.locator("#ai-chat .msg.assistant").last.locator(".sources")
             page.locator(".cell").first.locator(".cell-main").click()             # another cell is selected now
-            ai_sources.locator("button.source-row", has_text="Your notebook").click()
+            ai_sources.locator("button", has_text="Your notebook").click()
             expect(page.locator(".cell").nth(3)).to_have_class(re.compile(r"\bselected\b"))
             expect(page.locator("#ai-chat .msg.assistant")).to_have_count(1)     # the answer stays
             others = ai_sources.locator("details.source", has_text="its other code cells")
@@ -312,7 +312,7 @@ def main() -> int:
             page.fill("#chat-input", "How do I handle missing values with pandas dropna?")
             page.click("#send-btn")
             expect(page.locator("#send-btn")).to_be_enabled(timeout=15000)
-            nb_row = page.locator("#messages .msg.assistant").last.locator("button.source-row", has_text="Data cleaning")
+            nb_row = page.locator("#messages .msg.assistant").last.locator(".sources button", has_text="Data cleaning")
             expect(nb_row).to_contain_text("Python practice")
             shot("06d-sources-notebook")
             nb_row.click()

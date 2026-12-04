@@ -153,6 +153,18 @@ details.source > summary::-webkit-details-marker { display: none; }
 details.source[open] .source-toggle::after { content: 'Hide ▴'; }
 details.source[open] > summary.source-row { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
 .source-excerpt { border: 1px solid var(--border); border-top: none; border-radius: 0 0 8px 8px; padding: 6px 12px; max-height: 320px; overflow-y: auto; font-size: 13.5px; background: #fbfcfe; }
+/* several places in one source: its name once, a chip for each place */
+.source-group { margin: 0 0 6px; padding: 7px 10px 8px; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+.source-group-head { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; line-height: 1.35; }
+.source-group-head .source-name { flex: 1; min-width: 0; }
+.source-group-head .source-open { color: var(--muted); }
+.source-chips { display: flex; flex-wrap: wrap; gap: 6px; padding-left: 25px; }
+.source-chip {
+  max-width: 100%; padding: 3px 10px; font-size: 12.5px; line-height: 1.4; border-radius: 999px;
+  border: 1px solid #d5ddef; background: #f6f9ff; color: var(--text); overflow: hidden; text-overflow: ellipsis;
+}
+.source-chip:hover { border-color: #93b4f5; background: #eaf1ff; }
+.source-chip .source-nums { margin-right: 2px; }
 .sources .flash, .sources .flash > summary { background: #fff3c4; transition: background .6s; }
 /* a cited lecture slide: a card with the slide's picture, which opens the slide in Lectures */
 .slide-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; margin: 6px 0 8px; }
