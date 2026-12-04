@@ -78,26 +78,46 @@ ANNOTATE_SYSTEM = (
     "You never add criticism of your own."
 )
 
-ANNOTATE_PROMPT = """=== The student's notebook (code cells are labelled [cell N]) ===
+ANNOTATE_PROMPT = """=== The student's notebook (every cell is labelled [cell N]; text cells say "text") ===
 {notebook}
 
 === The feedback the student received ===
 {feedback}
 
 ---
-Turn the feedback's points about specific code into margin comments shown beside that code. For each point:
-- "cell": the number N of the [cell N] code cell where the problem (or the thing praised) is visible;
-- "mark": "❌" if it's wrong or missing and cost points, "⚠️" if it's partly right, "💡" for a tip that cost nothing;
+Turn the feedback's points about specific cells into margin comments shown beside those cells. For each point:
+- "cell": the number N of the [cell N] where the problem is visible; for something missing, the cell where it
+  should have been (an empty answer or text cell, the fill-in code cell, or the cell with the results to discuss);
+- "mark": copy the verdict of the feedback section the point comes from: "❌" if that section is marked ❌,
+  "⚠️" if it's marked ⚠️, and "💡" for everything else (points under a ✅ section, tips, suggestions, style).
+  Never give ❌ or ⚠️ to a point from a section the feedback marked ✅;
 - "text": one or two short sentences to the student ("you"), saying what's wrong and the key idea for fixing it.
-Only use points the feedback makes, and keep its verdicts; skip general remarks that don't belong to one cell,
-and skip cells the feedback says are correct unless it gives them a specific tip. At most 8 comments.
+Only use points the feedback makes; skip general remarks that don't belong to one cell. Every ❌ or ⚠️ section of
+the feedback should get a comment. At most 8 comments.
 Reply with JSON only, no prose: {{"comments": [{{"cell": 30, "mark": "❌", "text": "..."}}]}}"""
 
 ANNOTATION_MARKS = {"❌": "❌", "✖": "❌", "✗": "❌", "⚠️": "⚠️", "⚠": "⚠️", "💡": "💡"}
 
 
+def annotation_notebook_text(nb: dict[str, Any], limit: int = 60000) -> str:
+    """The notebook for the comments step: like the feedback's view, but text cells are numbered too, so a
+    point about something missing can sit beside the empty answer cell."""
+    for budget in (1200, 400, 120):
+        parts = [piece if piece.startswith("[cell ") else f"[cell {n}] (text)\n{piece}"
+                 for n, piece in notebook_cell_pieces(nb, output_chars=budget)]
+        text = "\n\n".join(parts)
+        if len(text) <= limit:
+            return text
+    return text[:limit] + "\n… (notebook truncated)"
+
+
+def commentable_cells(nb: dict[str, Any]) -> set[int]:
+    """Cell numbers (1-based, as in [cell N]) that are shown to the student: code and text cells."""
+    return {n for n, c in enumerate(notebook_cells(nb), start=1) if c.get("cell_type") in ("code", "markdown")}
+
+
 def parse_annotations(text: str, code_cells: set[int]) -> list[dict[str, Any]]:
-    """The model's margin comments, kept only if they point at a real code cell; at most 10."""
+    """The model's margin comments, kept only if they point at a real cell; at most 10."""
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end < start:
         return []
@@ -589,12 +609,13 @@ class Jobs:
         """Place the feedback's points beside the cells they're about (the "margin comments")."""
         try:
             nb = load_notebook(row["stored"])
-            code_cells = {n for n, c in enumerate(notebook_cells(nb), start=1) if c.get("cell_type") == "code"}
             messages = [{"role": "system", "content": ANNOTATE_SYSTEM},
                         {"role": "user", "content": ANNOTATE_PROMPT.format(
-                            notebook=notebook_model_text(nb, limit=60000), feedback=feedback)}]
+                            notebook=annotation_notebook_text(nb), feedback=feedback)}]
             text, usage = await llm.complete(model, messages, max_tokens=3000, reasoning_effort="low")
-            notes = parse_annotations(text, code_cells)
+            notes = parse_annotations(text, commentable_cells(nb))
+            if not re.search(r"❌|⚠", feedback):         # nothing in the feedback lost points: only tips, never "needs fixing"
+                notes = [{**x, "mark": "💡"} for x in notes]
             with db.get_conn() as conn:
                 conn.execute("UPDATE submissions SET annotations = ?, feedback_cost_usd = feedback_cost_usd + ? "
                              "WHERE id = ? AND feedback = ?",           # unless the feedback changed meanwhile

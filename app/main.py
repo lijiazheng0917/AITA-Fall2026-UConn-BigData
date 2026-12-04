@@ -1403,6 +1403,20 @@ async def admin_edit_feedback(sub_id: int, body: TextIn, request: Request):
     return {"ok": True}
 
 
+@app.post("/api/admin/assignments/{aid}/remake-comments")
+async def admin_remake_comments(aid: int, request: Request):
+    """Make the comments beside the code again from the current feedback (the feedback itself stays as it is)."""
+    require_staff(request)
+    if _assignment_row(aid)["kind"] != "homework":
+        raise HTTPException(400, "Only homework has comments beside the code.")
+    if not config.OPENROUTER_API_KEY:
+        raise HTTPException(400, "Set OPENROUTER_API_KEY first; the AI makes the comments.")
+    with db.get_conn() as conn:
+        conn.execute("UPDATE submissions SET annotations = NULL WHERE assignment_id = ? AND feedback_state = 'done'", (aid,))
+    started = assignments.jobs.start(aid)
+    return {"started": started, "already_running": not started}
+
+
 @app.post("/api/admin/submissions/{sub_id}/rewrite")
 async def admin_rewrite_feedback(sub_id: int, request: Request):
     """Have the AI write this one submission's feedback again (replacing it, edits included)."""

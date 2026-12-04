@@ -417,6 +417,17 @@ async function assignmentDetail(x) {
     el('button', { type: 'button', class: 'primary', disabled: x.generating || !left, onclick: gen(false) },
       x.kind === 'homework' ? `Write AI feedback (${left} waiting)` : `Write AI answers (${left} waiting)`),
     el('button', { type: 'button', class: 'ghost', disabled: x.generating, onclick: gen(true) }, 'Rewrite all'),
+    x.kind === 'homework' ? el('button', {
+      type: 'button', class: 'ghost', disabled: x.generating,
+      title: 'Make the comments shown beside the students\' code again from the current feedback (the feedback stays as it is)',
+      onclick: async () => {
+        try {
+          const r = await call(`/api/admin/assignments/${x.id}/remake-comments`, { method: 'POST' });
+          toast(r.already_running ? 'Already writing…' : 'Remaking the comments beside the code…');
+          await TAB_RENDERERS.assignments();
+        } catch (err) { toast(err.message, true); }
+      },
+    }, 'Remake code comments') : null,
     el('span', { class: 'muted small' }, x.generating ? 'Writing… (refreshing every few seconds)' : asgProgress(x)));
 
   if (x.kind === 'homework') {

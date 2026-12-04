@@ -66,7 +66,7 @@ def fake_model(monkeypatch):
         prompt = messages[-1]["content"]
         seen.append(prompt)
         if "student's submitted notebook" in prompt:
-            return "## Summary\nGood work on the forest.\n## Section by section\n✅ part done", {"cost": 0.001}
+            return "## Summary\nGood work on the forest.\n## Section by section\n⚠️ Forest (10 points)\n- Use 100 trees.", {"cost": 0.001}
         if "margin comments" in prompt:          # the feedback's points placed beside the code (cell 2 is code)
             return '```json\n{"comments": [{"cell": 2, "mark": "⚠", "text": "Use 100 trees here."}]}\n```', {"cost": 0.0005}
         return "**Answer:** x1 = [1]\n**Explanation:** split at index 1.", {"cost": 0.0005}
@@ -524,13 +524,15 @@ def test_comments_beside_the_code_follow_the_feedback(client, fake_model):
     assert client.get(f"/api/admin/submissions/{sub['id']}").json()["annotations"] == [
         {"n": 2, "mark": "⚠️", "text": "Use 100 trees here."}]
 
-    # The TA edits the feedback: the comments are made again from the new text.
+    # The TA edits the feedback: the comments are made again from the new text. It takes no points off anywhere
+    # (no ❌ or ⚠️), so a comment can only be a tip, whatever the model says.
     calls = len(fake_model)
-    assert client.put(f"/api/admin/submissions/{sub['id']}/feedback", json={"text": "## Summary\nCheck the tree count."}).status_code == 200
+    edited = "## Summary\nAll correct.\n## Section by section\n✅ Forest (10 points)\n- Tip: check the tree count."
+    assert client.put(f"/api/admin/submissions/{sub['id']}/feedback", json={"text": edited}).status_code == 200
     wait_generated(client, aid)
-    assert len(fake_model) == calls + 1 and "Check the tree count." in fake_model[-1] and "margin comments" in fake_model[-1]
+    assert len(fake_model) == calls + 1 and "check the tree count." in fake_model[-1] and "margin comments" in fake_model[-1]
     assert client.get(f"/api/admin/submissions/{sub['id']}").json()["annotations"] == [
-        {"n": 2, "mark": "⚠️", "text": "Use 100 trees here."}]
+        {"n": 2, "mark": "💡", "text": "Use 100 trees here."}]
 
     # Feedback written before comments existed gets them on the next "Write AI feedback", without being rewritten.
     from app import db
@@ -540,7 +542,14 @@ def test_comments_beside_the_code_follow_the_feedback(client, fake_model):
     client.post(f"/api/admin/assignments/{aid}/generate")
     wait_generated(client, aid)
     assert len(fake_model) == calls + 2 and all("margin comments" in p for p in fake_model[-2:])
-    assert client.get(f"/api/admin/submissions/{sub['id']}").json()["feedback"] == "## Summary\nCheck the tree count."
+    assert client.get(f"/api/admin/submissions/{sub['id']}").json()["feedback"] == edited
+
+    # "Remake code comments": only the comments are made again, for every submission.
+    calls = len(fake_model)
+    assert client.post(f"/api/admin/assignments/{aid}/remake-comments").json()["started"]
+    wait_generated(client, aid)
+    assert len(fake_model) == calls + 2 and all("margin comments" in p for p in fake_model[-2:])
+    assert client.get(f"/api/admin/submissions/{sub['id']}").json()["feedback"] == edited
 
 
 def test_margin_comments_are_checked():

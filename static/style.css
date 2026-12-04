@@ -387,6 +387,8 @@ body.resizing-row, body.resizing-row * { cursor: row-resize !important; user-sel
 .anno-row.code-row:hover::before { background: #dde2ec; }
 .anno-row.code-row.selected::before, .anno-row.code-row.selected:hover::before { background: var(--primary); }
 .anno-row.has-note .nb-code { border-color: #f0c9c4; }
+.anno-row.has-note > .nb-md { border: 1px dashed #f0c9c4; border-radius: 6px; padding: 6px 10px; }
+.anno-row.has-note.only-tips > .nb-md { border-color: #d5deef; }
 .anno-row.has-note.only-tips .nb-code { border-color: #e4e7ee; }
 .anno-notes { display: flex; flex-direction: column; gap: 8px; align-self: start; }
 .anno-note { position: relative; border: 1px solid; border-left-width: 4px; border-radius: 6px; padding: 7px 10px 8px; font-size: 13px; line-height: 1.45; background: #fff; overflow-wrap: anywhere; }

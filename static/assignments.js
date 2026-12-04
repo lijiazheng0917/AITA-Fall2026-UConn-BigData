@@ -78,15 +78,16 @@ const Assignments = (() => {
     }
     const box = el('div', { class: 'anno-notebook' + (notes.size ? ' with-margin' : '') });
     for (const c of part.cells) {
-      if (c.type === 'markdown') {
+      const mine = notes.get(c.n) || [];
+      if (c.type === 'markdown' && !mine.length) {
         box.append(el('div', { class: 'anno-row' }, markdownCellNode(c)));
         continue;
       }
-      const mine = notes.get(c.n) || [];
+      // Code cells, and text cells the feedback talks about (e.g. an answer that was left empty).
       const row = el('div', {
         class: 'anno-row code-row' + (mine.length ? ' has-note' : '') + (mine.length && mine.every((x) => x.mark === '💡') ? ' only-tips' : ''),
         dataset: { cell: c.n, part: part.part }, title: 'Click to ask the AI about this cell',
-      }, codeCellNode(c));
+      }, c.type === 'markdown' ? markdownCellNode(c) : codeCellNode(c));
       if (mine.length) row.append(el('div', { class: 'anno-notes' }, mine.map(noteNode)));
       row.addEventListener('click', () => {
         if (window.getSelection && String(window.getSelection())) return;      // selecting text to copy, not clicking
