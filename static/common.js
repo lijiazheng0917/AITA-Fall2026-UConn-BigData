@@ -370,31 +370,34 @@ function outputNode(kind, data) {
   return el('pre', { class: kind === 'stderr' ? 'out-text out-stderr' : 'out-text' }, data);
 }
 
+/** A read-only markdown cell. */
+function markdownCellNode(c) {
+  const md = el('div', { class: 'md nb-md' });
+  md.innerHTML = renderMarkdown(c.source);
+  return md;
+}
+
+/** A read-only code cell: the highlighted code, then its outputs. */
+function codeCellNode(c) {
+  const block = el('div', { class: 'nb-cell' });
+  if (c.source.trim()) {
+    const code = el('code', { class: 'language-python' }, c.source);
+    if (window.hljs) { try { hljs.highlightElement(code); } catch { /* ignore */ } }
+    block.append(el('pre', { class: 'nb-code' }, code));
+  } else {
+    block.append(el('div', { class: 'nb-empty' }, 'Empty code cell'));
+  }
+  if ((c.outputs || []).length) {
+    const outs = el('div', { class: 'nb-outputs' });
+    for (const o of c.outputs) outs.append(outputNode(o.kind, o.data));
+    block.append(outs);
+  }
+  return block;
+}
+
 /** Render notebook cells [{type, source, outputs}] without editors. */
 function renderCells(container, cells) {
-  container.replaceChildren();
-  for (const c of cells || []) {
-    if (c.type === 'markdown') {
-      const md = el('div', { class: 'md nb-md' });
-      md.innerHTML = renderMarkdown(c.source);
-      container.append(md);
-      continue;
-    }
-    const block = el('div', { class: 'nb-cell' });
-    if (c.source.trim()) {
-      const code = el('code', { class: 'language-python' }, c.source);
-      if (window.hljs) { try { hljs.highlightElement(code); } catch { /* ignore */ } }
-      block.append(el('pre', { class: 'nb-code' }, code));
-    } else {
-      block.append(el('div', { class: 'nb-empty' }, 'Empty code cell'));
-    }
-    if ((c.outputs || []).length) {
-      const outs = el('div', { class: 'nb-outputs' });
-      for (const o of c.outputs) outs.append(outputNode(o.kind, o.data));
-      block.append(outs);
-    }
-    container.append(block);
-  }
+  container.replaceChildren(...(cells || []).map((c) => (c.type === 'markdown' ? markdownCellNode(c) : codeCellNode(c))));
 }
 
 /** Timestamps already in local time (e.g. HuskyCT submission times): show as-is, no timezone shift. */

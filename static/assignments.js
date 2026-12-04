@@ -1,12 +1,18 @@
 'use strict';
-/* "Assignments": homework (your submission + AI feedback, or the original handout) and exams (questions + answers). */
+/* "Assignments": homework (the student's own notebook, with the AI feedback and its points shown beside the
+   code, or only the original handout if they didn't submit) and exams (questions + answers). An AI assistant
+   on the right answers questions about the selected cell or question. */
 
 const Assignments = (() => {
   let list = [];
   let current = null;
+  let focus = null;                 // what the next question is about: { part, cell, label } or { qno, label }
   let conversationId = null;
   let busy = false;
+  let epoch = 0;
   let onQuota = () => {};
+
+  const NOTE_KIND = { '❌': ['err', 'Needs fixing'], '⚠️': ['warn', 'Partly right'], '💡': ['tip', 'Tip'] };
 
   function main() { return $('#assignment-main'); }
 
@@ -50,39 +56,51 @@ const Assignments = (() => {
     }, 'Open in Python practice');
   }
 
-  /** The "ask" box shared by feedback and exam questions. */
-  function askBox(label, focusFor, options = null) {
-    const log = el('div', { class: 'slide-chat assignment-chat' });
-    const input = el('textarea', { rows: 2, maxlength: 6000, placeholder: 'Ask a question…' });
-    const select = options ? el('select', { style: 'width:auto' }, options.map(([v, t]) => el('option', { value: v }, t))) : null;
-    const button = el('button', { type: 'submit', class: 'primary' }, 'Ask');
-    const form = el('form', { class: 'slide-chat-form' }, select, input, button);
-    form.addEventListener('submit', async (ev) => {
-      ev.preventDefault();
-      const text = input.value.trim();
-      if (!text || busy) return;
-      busy = true;
-      button.disabled = true;
-      input.value = '';
-      const result = await askInto(log, {
-        message: text, conversation_id: conversationId, assignment: focusFor(select ? select.value : null),
-      }, { scroller: log, onSettled: () => { busy = false; button.disabled = false; } });
-      if (result.conversationId) conversationId = result.conversationId;
-      onQuota(result.quota);
-    });
-    input.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); form.requestSubmit(); }
-    });
-    return el('section', { class: 'card panel' }, el('h3', {}, label), log, form);
+  // ---------------------------------------------------------------- homework: notebook + comments beside the code
+
+  function noteNode(note) {
+    const [cls, label] = NOTE_KIND[note.mark] || NOTE_KIND['💡'];
+    const text = el('div', { class: 'anno-text md' });
+    text.innerHTML = renderMarkdown(note.text);
+    return el('div', { class: `anno-note ${cls}` }, el('div', { class: 'anno-head' }, `${note.mark} ${label}`), text);
+  }
+
+  function firstLine(source) {
+    return (source.split('\n').find((line) => line.trim()) || '(empty cell)').trim();
+  }
+
+  /** The submitted notebook; a cell the feedback talks about gets the point in a box on its right. */
+  function annotatedNotebook(part) {
+    const notes = new Map();
+    for (const note of part.annotations || []) {
+      if (!notes.has(note.n)) notes.set(note.n, []);
+      notes.get(note.n).push(note);
+    }
+    const box = el('div', { class: 'anno-notebook' + (notes.size ? ' with-margin' : '') });
+    for (const c of part.cells) {
+      if (c.type === 'markdown') {
+        box.append(el('div', { class: 'anno-row' }, markdownCellNode(c)));
+        continue;
+      }
+      const mine = notes.get(c.n) || [];
+      const row = el('div', {
+        class: 'anno-row code-row' + (mine.length ? ' has-note' : '') + (mine.length && mine.every((x) => x.mark === '💡') ? ' only-tips' : ''),
+        dataset: { cell: c.n, part: part.part }, title: 'Click to ask the AI about this cell',
+      }, codeCellNode(c));
+      if (mine.length) row.append(el('div', { class: 'anno-notes' }, mine.map(noteNode)));
+      row.addEventListener('click', () => {
+        if (window.getSelection && String(window.getSelection())) return;      // selecting text to copy, not clicking
+        setFocus({ part: part.part, cell: c.n, label: `cell ${c.n}`, code: firstLine(c.source) }, row);
+      });
+      box.append(row);
+    }
+    return box;
   }
 
   function renderSubmission(a) {
     const box = main();
-    const anyFeedback = a.parts.some((p) => p.feedback);
     for (const part of a.parts) {
       const title = a.parts.length > 1 ? part.part : a.title;
-      const notebook = el('div', { class: 'nb' });
-      renderCells(notebook, part.cells);
       const feedback = el('div', { class: 'md' });
       if (part.feedback) {
         feedback.innerHTML = renderMarkdown(part.feedback);
@@ -90,18 +108,19 @@ const Assignments = (() => {
       } else {
         feedback.append(el('p', { class: 'muted' }, 'AI feedback on your work will appear here once your TA releases it.'));
       }
+      const notesCount = (part.annotations || []).length;
       box.append(el('section', { class: 'card panel' },
-        el('h2', {}, title),
-        el('div', { class: 'muted small' }, `Your submission${part.original_name ? ` (${part.original_name})` : ''}`
-          + (part.submitted_at ? `, submitted ${formatLocal(part.submitted_at)}` : '')),
+        el('div', { class: 'part-head' },
+          el('h2', {}, title),
+          el('span', { class: 'muted small' }, `Your submission${part.original_name ? ` (${part.original_name})` : ''}`),
+          el('span', { class: 'spacer' }),
+          practiceButton(`${title} (your submission)`, part.cells, `submission:${part.part}`)),
         el('h3', {}, 'AI feedback'),
         el('div', { class: 'feedback-card' }, feedback),
-        el('details', { class: 'nb-details' }, el('summary', {}, 'Show your submitted notebook'), notebook),
-        el('div', { style: 'margin-top:10px' }, practiceButton(`${title} (your submission)`, part.cells, `submission:${part.part}`))));
-    }
-    if (anyFeedback) {
-      const opts = a.parts.length > 1 ? a.parts.map((p) => [p.part, p.part]) : null;
-      box.append(askBox('Ask about your feedback', (part) => ({ id: a.id, part: part || a.parts[0].part }), opts));
+        el('h3', {}, 'Your notebook'),
+        notesCount ? el('p', { class: 'muted small', style: 'margin:0' },
+          `The boxes beside the code point out where the feedback applies. Click any cell to ask the AI about it.`) : null,
+        annotatedNotebook(part)));
     }
   }
 
@@ -134,16 +153,113 @@ const Assignments = (() => {
       } else {
         answer.append(el('p', { class: 'muted' }, 'The answer will appear here once your TA releases it.'));
       }
-      box.append(el('section', { class: 'card panel q-card' }, question, el('div', { class: 'feedback-card' }, answer)));
-    }
-    if (a.questions.some((q) => q.answer)) {
-      box.append(askBox(`Ask about the ${a.title}`, (qno) => ({ id: a.id, qno: qno ? Number(qno) : null }),
-        [['', 'Any question'], ...a.questions.map((q) => [String(q.qno), `Q${q.qno}`])]));
+      const card = el('section', { class: 'card panel q-card', title: 'Click to ask the AI about this question' },
+        question, el('div', { class: 'feedback-card' }, answer));
+      card.addEventListener('click', () => {
+        if (window.getSelection && String(window.getSelection())) return;
+        setFocus({ qno: q.qno, label: `Q${q.qno}` }, card);
+      });
+      box.append(card);
     }
   }
 
-  async function open(id) {
+  // ---------------------------------------------------------------- the AI assistant on the right
+
+  /** Only where the student may ask: their released feedback, released exam answers (or course staff). */
+  function canAsk(a) {
+    if (a.mode === 'submission') return a.parts.some((p) => p.feedback);
+    if (a.mode === 'exam') return a.questions.some((q) => q.answer);
+    return false;
+  }
+
+  function resetChat() {
+    epoch += 1;
     conversationId = null;
+    const box = $('#asg-chat');
+    box.replaceChildren(el('div', { class: 'muted small chat-intro' }, current && current.mode === 'exam'
+      ? 'Click a question to ask about it, or ask about the exam in general. Earlier chats are saved under "Ask".'
+      : 'Click a cell of your notebook to ask about it (for example, why a box says it needs fixing), or ask about '
+        + 'the feedback in general. Earlier chats are saved under "Ask".'));
+    if (busy) {
+      box.append(el('div', { class: 'muted small chat-wait' },
+        'Your previous answer is still being written (it will be saved under "Ask"). You can ask here in a moment.'));
+    }
+  }
+
+  function showContext() {
+    const box = $('#asg-context');
+    if (!focus) {
+      box.replaceChildren('About ', el('strong', {}, current.title),
+        current.mode === 'exam' ? ' (click a question to ask about it)' : ' (click a cell to ask about it)');
+      return;
+    }
+    box.replaceChildren('About ', el('strong', {}, focus.label));
+    if (focus.code) box.append(': ', el('code', {}, focus.code.slice(0, 80)));
+  }
+
+  function setFocus(next, node) {
+    document.querySelectorAll('#assignment-main .selected').forEach((n) => n.classList.remove('selected'));
+    focus = next;
+    if (node) node.classList.add('selected');
+    showContext();
+  }
+
+  async function ask(text) {
+    if (busy || !text.trim() || !current) return;
+    const mine = epoch;
+    busy = true;
+    $('#asg-ask').disabled = true;
+    const box = $('#asg-chat');
+    if (box.querySelector('.chat-intro')) box.replaceChildren();
+    const about = { id: current.id };
+    if (focus && focus.qno) about.qno = focus.qno;
+    if (focus && focus.cell) { about.part = focus.part; about.cell = focus.cell; }
+    if (!about.part && current.mode === 'submission') about.part = current.parts[0].part;
+    box.append(el('div', { class: 'slide-tag' }, focus ? `About ${focus.label}` : `About ${current.title}`));
+    const result = await askInto(box, { message: text, conversation_id: conversationId, assignment: about }, {
+      scroller: box,
+      onSettled: () => {
+        busy = false;
+        $('#asg-ask').disabled = false;
+        box.querySelector('.chat-wait')?.remove();
+      },
+    });
+    if (result.status === 401) { location.href = '/'; return; }
+    onQuota(result.quota);
+    if (mine === epoch && result.conversationId) conversationId = result.conversationId;
+  }
+
+  function setupAssistant() {
+    const input = $('#asg-input');
+    input.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); $('#asg-form').requestSubmit(); }
+    });
+    $('#asg-form').addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const text = input.value.trim();
+      if (!text || busy) return;
+      input.value = '';
+      ask(text);
+    });
+    $('#asg-new-chat').addEventListener('click', () => { resetChat(); input.focus(); });
+    const view = $('#assignments-view');
+    const clampWidth = (w) => Math.min(Math.max(w, 300), Math.max(300, view.clientWidth - 230 - 480));
+    let width = 0;
+    try {
+      const w = Number(localStorage.getItem('aita-asg-ai-w'));
+      if (w) view.style.setProperty('--asg-ai-w', `${clampWidth(w)}px`);
+    } catch { /* ignore */ }
+    dragHandle($('#asg-ai-resizer'), 'col', (e) => {
+      width = Math.round(clampWidth(view.getBoundingClientRect().right - e.clientX));
+      view.style.setProperty('--asg-ai-w', `${width}px`);
+    }, () => {
+      try { if (width) localStorage.setItem('aita-asg-ai-w', String(width)); else localStorage.removeItem('aita-asg-ai-w'); } catch { /* ignore */ }
+    }, () => { width = 0; view.style.removeProperty('--asg-ai-w'); });
+  }
+
+  // ---------------------------------------------------------------- opening an assignment
+
+  async function open(id) {
     main().replaceChildren(el('div', { class: 'muted' }, 'Loading…'));
     try {
       current = await api(`/api/assignments/${id}`);
@@ -151,6 +267,7 @@ const Assignments = (() => {
       main().replaceChildren(el('p', { class: 'error' }, err.message));
       return;
     }
+    focus = null;
     renderList();
     main().replaceChildren(el('h1', { class: 'assignment-title' }, current.title));
     const notice = previewNotice(current);
@@ -159,10 +276,16 @@ const Assignments = (() => {
     else if (current.mode === 'handout') renderHandout(current);
     else renderExam(current);
     main().scrollTop = 0;
+    const askable = canAsk(current);
+    $('#assignments-view').classList.toggle('no-ai', !askable);
+    $('#asg-ai-title').textContent = current.mode === 'exam' ? `Ask about the ${current.title}` : 'Ask about your homework';
+    resetChat();
+    showContext();
   }
 
   async function start(options = {}) {
     onQuota = options.onQuota || onQuota;
+    setupAssistant();
     try {
       list = await api('/api/assignments');
     } catch (err) {

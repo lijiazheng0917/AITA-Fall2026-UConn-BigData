@@ -72,6 +72,57 @@ The course staff's grading above is final, and your feedback must agree with it:
 - Don't mark problems the grader didn't take points off for, and don't question the grade; you may mention such a problem briefly as a tip under a ✅ section.
 - Don't state scores or how many points were lost, and don't quote the grading record: write as the student's TA explaining their work."""
 
+# The feedback's specific points, attached to the code cells they're about (shown beside the code).
+ANNOTATE_SYSTEM = (
+    "You attach a teaching assistant's feedback to the exact places in a student's notebook that it is about. "
+    "You never add criticism of your own."
+)
+
+ANNOTATE_PROMPT = """=== The student's notebook (code cells are labelled [cell N]) ===
+{notebook}
+
+=== The feedback the student received ===
+{feedback}
+
+---
+Turn the feedback's points about specific code into margin comments shown beside that code. For each point:
+- "cell": the number N of the [cell N] code cell where the problem (or the thing praised) is visible;
+- "mark": "❌" if it's wrong or missing and cost points, "⚠️" if it's partly right, "💡" for a tip that cost nothing;
+- "text": one or two short sentences to the student ("you"), saying what's wrong and the key idea for fixing it.
+Only use points the feedback makes, and keep its verdicts; skip general remarks that don't belong to one cell,
+and skip cells the feedback says are correct unless it gives them a specific tip. At most 8 comments.
+Reply with JSON only, no prose: {{"comments": [{{"cell": 30, "mark": "❌", "text": "..."}}]}}"""
+
+ANNOTATION_MARKS = {"❌": "❌", "✖": "❌", "✗": "❌", "⚠️": "⚠️", "⚠": "⚠️", "💡": "💡"}
+
+
+def parse_annotations(text: str, code_cells: set[int]) -> list[dict[str, Any]]:
+    """The model's margin comments, kept only if they point at a real code cell; at most 10."""
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end < start:
+        return []
+    try:
+        data = json.loads(text[start:end + 1])
+    except ValueError:
+        return []
+    items = data.get("comments") if isinstance(data, dict) else None
+    out: list[dict[str, Any]] = []
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        try:
+            n = int(item.get("cell"))
+        except (TypeError, ValueError):
+            continue
+        mark = ANNOTATION_MARKS.get(str(item.get("mark", "")).strip())
+        note = re.sub(r"\s+", " ", str(item.get("text", ""))).strip()
+        if n in code_cells and mark and note:
+            out.append({"n": n, "mark": mark, "text": note[:600]})
+        if len(out) == 10:
+            break
+    return out
+
+
 EXAM_SYSTEM = (
     "You are an expert teaching assistant for the course {course}. You write correct, concise model answers "
     "with explanations that students can learn from."
@@ -501,8 +552,10 @@ class Jobs:
         solution_text = _texts_by_part(a["id"], "solution", handouts)
         states = ("pending", "error", "done") if redo else ("pending", "error")
         with db.get_conn() as conn:
+            # Feedback to write, plus finished feedback whose comments beside the code aren't made yet.
             rows = conn.execute(
-                f"SELECT * FROM submissions WHERE assignment_id = ? AND feedback_state IN ({','.join('?' * len(states))})",
+                f"SELECT * FROM submissions WHERE assignment_id = ? AND (feedback_state IN ({','.join('?' * len(states))}) "
+                "OR (feedback_state = 'done' AND annotations IS NULL AND feedback IS NOT NULL AND feedback != ''))",
                 (a["id"], *states)).fetchall()
             grades = {r["student_id"]: r["details"] for r in conn.execute(
                 "SELECT student_id, details FROM grades WHERE assignment_id = ?", (a["id"],))}
@@ -510,22 +563,44 @@ class Jobs:
 
         async def one(row: Any) -> None:
             async with sem:
-                self._set(row["id"], "submissions", feedback_state="running")
-                try:
-                    prompt = feedback_prompt(a, row["part"], load_notebook(row["stored"]), handout_text, solution_text,
-                                             a["rubric"], grades.get(row["student_id"], ""))
-                    messages = [{"role": "system", "content": FEEDBACK_SYSTEM.format(course=s.course_name)},
-                                {"role": "user", "content": prompt}]
-                    text, usage = await llm.complete(s.model, messages, max_tokens=6000, reasoning_effort="medium")
-                    if not text.strip():
-                        raise RuntimeError("the model returned an empty answer")
-                    self._set(row["id"], "submissions", feedback=text.strip(), feedback_state="done", feedback_error=None,
-                              feedback_cost_usd=llm.cost_from_usage(usage, None))
-                except Exception as exc:
-                    log.warning("feedback for submission %s failed: %s", row["id"], exc)
-                    self._set(row["id"], "submissions", feedback_state="error", feedback_error=str(exc)[:300])
+                feedback = row["feedback"]
+                if row["feedback_state"] in states:
+                    self._set(row["id"], "submissions", feedback_state="running")
+                    try:
+                        prompt = feedback_prompt(a, row["part"], load_notebook(row["stored"]), handout_text, solution_text,
+                                                 a["rubric"], grades.get(row["student_id"], ""))
+                        messages = [{"role": "system", "content": FEEDBACK_SYSTEM.format(course=s.course_name)},
+                                    {"role": "user", "content": prompt}]
+                        text, usage = await llm.complete(s.model, messages, max_tokens=6000, reasoning_effort="medium")
+                        if not text.strip():
+                            raise RuntimeError("the model returned an empty answer")
+                        feedback = text.strip()
+                        self._set(row["id"], "submissions", feedback=feedback, feedback_state="done", feedback_error=None,
+                                  feedback_cost_usd=llm.cost_from_usage(usage, None), annotations=None)
+                    except Exception as exc:
+                        log.warning("feedback for submission %s failed: %s", row["id"], exc)
+                        self._set(row["id"], "submissions", feedback_state="error", feedback_error=str(exc)[:300])
+                        return
+                await self._annotate(row, feedback, s.model)
 
         await asyncio.gather(*(one(r) for r in rows))
+
+    async def _annotate(self, row: Any, feedback: str, model: str) -> None:
+        """Place the feedback's points beside the cells they're about (the "margin comments")."""
+        try:
+            nb = load_notebook(row["stored"])
+            code_cells = {n for n, c in enumerate(notebook_cells(nb), start=1) if c.get("cell_type") == "code"}
+            messages = [{"role": "system", "content": ANNOTATE_SYSTEM},
+                        {"role": "user", "content": ANNOTATE_PROMPT.format(
+                            notebook=notebook_model_text(nb, limit=60000), feedback=feedback)}]
+            text, usage = await llm.complete(model, messages, max_tokens=3000, reasoning_effort="low")
+            notes = parse_annotations(text, code_cells)
+            with db.get_conn() as conn:
+                conn.execute("UPDATE submissions SET annotations = ?, feedback_cost_usd = feedback_cost_usd + ? "
+                             "WHERE id = ? AND feedback = ?",           # unless the feedback changed meanwhile
+                             (json.dumps(notes, ensure_ascii=False), llm.cost_from_usage(usage, None), row["id"], feedback))
+        except Exception as exc:
+            log.warning("comments for submission %s failed: %s", row["id"], exc)
 
     async def _answers(self, a: Any, redo: bool) -> None:
         s = settings_mod.load()

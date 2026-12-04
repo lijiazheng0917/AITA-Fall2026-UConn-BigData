@@ -102,6 +102,8 @@ CREATE TABLE IF NOT EXISTS submissions (
     feedback_state     TEXT NOT NULL DEFAULT 'pending' CHECK (feedback_state IN ('pending', 'running', 'done', 'error')),
     feedback_error     TEXT,
     feedback_cost_usd  REAL NOT NULL DEFAULT 0,
+    annotations        TEXT,          -- JSON [{"n", "mark", "text"}]: the feedback's points, placed beside the cells
+                                      -- they're about (NULL until made from the current feedback)
     UNIQUE (assignment_id, student_id, part)
 );
 
@@ -198,3 +200,6 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("DELETE FROM sessions WHERE kind = 'student'")
     if "preview" not in columns:
         conn.execute("ALTER TABLE students ADD COLUMN preview INTEGER NOT NULL DEFAULT 0")
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(submissions)")}
+    if "annotations" not in columns:
+        conn.execute("ALTER TABLE submissions ADD COLUMN annotations TEXT")

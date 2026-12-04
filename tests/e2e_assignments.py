@@ -4,7 +4,9 @@
 """
 from __future__ import annotations
 
+import json
 import re
+import sqlite3
 import sys
 import tempfile
 from pathlib import Path
@@ -104,7 +106,13 @@ def main() -> int:
             expect(page.locator("#toast")).to_contain_text("Released")
             shot("21-admin-exam")
 
-            # ---- Jane submitted: own work + feedback + ask
+            # The AI would place the feedback's points beside the code; this test server has no model, so put one there.
+            with sqlite3.connect(work / "data" / "app.db") as db:
+                db.execute("UPDATE submissions SET annotations = ? WHERE part = 'hw3-1.ipynb' AND student_id = "
+                           "(SELECT id FROM students WHERE student_no = 'jdoe1')",
+                           (json.dumps([{"n": 2, "mark": "❌", "text": "Use `n_estimators=100`, as the handout asks."}]),))
+
+            # ---- Jane submitted: her notebook with the feedback beside the code, and the AI assistant on the right
             page.click("#logout-btn")
             page.wait_for_url(BASE + "/")
             student_login(page, "jdoe1")
@@ -112,17 +120,27 @@ def main() -> int:
             expect(page.locator(".deck-item", has_text="Homework 3")).to_contain_text("Submitted")
             expect(page.locator(".feedback-card").first).to_contain_text("Nice forest")
             expect(page.locator(".feedback-card").nth(1)).to_contain_text("will appear here")   # part 2 has no feedback yet
-            page.locator("summary", has_text="Show your submitted notebook").first.click()
-            expect(page.locator(".nb-code").first).to_contain_text("RandomForestClassifier")
-            ask = page.locator("section", has=page.locator("h3", has_text="Ask about your feedback"))
-            ask.locator("textarea").fill("Why is my forest fine?")
-            ask.locator("button:has-text('Ask')").click()
-            expect(ask.locator(".msg.assistant .md").last).to_contain_text("Demo mode", timeout=15000)
+            expect(page.locator("#assignment-main")).not_to_contain_text("submitted Nov")       # no submission times
+            row = page.locator(".anno-row.has-note")
+            expect(row).to_have_count(1)
+            expect(row.locator(".nb-code")).to_contain_text("RandomForestClassifier")
+            expect(row.locator(".anno-note.err")).to_contain_text("n_estimators=100")
+            expect(page.locator("#asg-ai")).to_be_visible()
+            row.click()
+            expect(page.locator("#asg-context")).to_contain_text("cell 2")
+            page.fill("#asg-input", "Why does this need fixing?")
+            page.click("#asg-ask")
+            answer = page.locator("#asg-chat .msg.assistant .md").last
+            expect(answer).to_contain_text("Demo mode", timeout=15000)
+            expect(answer).to_contain_text("hw3-1.ipynb, cell 2")                       # that cell was sent first
             shot("22-student-submitted")
             page.locator(".deck-item", has_text="Midterm").click()
             expect(page.locator(".q-card").first).to_contain_text("x1 = [1]")
             expect(page.locator(".q-card").nth(1)).to_contain_text("will appear here")
             expect(page.locator(".q-card table")).to_be_visible()
+            page.locator(".q-card").first.click()
+            expect(page.locator("#asg-context")).to_contain_text("Q1")
+            expect(page.locator("#asg-chat .msg")).to_have_count(0)                      # a new assignment, a new chat
 
             # ---- her own page: homework and score, what she has spent, her password
             page.click("#user-name")
@@ -151,7 +169,7 @@ def main() -> int:
             expect(page.locator(".deck-item", has_text="Homework 3")).to_contain_text("Not submitted")
             expect(page.locator(".notice-panel")).to_contain_text("only the original assignment")
             expect(page.locator(".nb-code").first).to_contain_text("TODO")
-            expect(page.locator("text=Ask about your feedback")).to_have_count(0)
+            expect(page.locator("#asg-ai")).to_be_hidden()                              # no AI help for non-submitters
             expect(page.locator(".feedback-card")).to_have_count(0)
             shot("23-student-not-submitted")
             page.locator("button:has-text('Open in Python practice')").first.click()

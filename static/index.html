@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
   <link rel="stylesheet" href="/static/vendor/highlight/github.min.css">
   <link rel="stylesheet" href="/static/vendor/codemirror/codemirror.css">
-  <link rel="stylesheet" href="/static/style.css?v=7">
+  <link rel="stylesheet" href="/static/style.css?v=8">
 </head>
 <body>
   <!-- ============ sign in ============ -->
@@ -115,9 +115,22 @@
     </div>
 
     <!-- assignments: homework and exams -->
-    <div id="assignments-view" class="assignments hidden">
+    <div id="assignments-view" class="assignments no-ai hidden">
       <aside id="assignment-list" class="deck-list"></aside>
       <main id="assignment-main" class="assignment-main"></main>
+      <aside id="asg-ai" class="code-ai">
+        <div id="asg-ai-resizer" class="col-resizer" role="separator" aria-orientation="vertical" title="Drag to make this panel wider or narrower (double-click to reset)"></div>
+        <div class="side-chat-head">
+          <h3 id="asg-ai-title">Ask about this assignment</h3>
+          <button type="button" id="asg-new-chat" class="ghost small">New chat</button>
+        </div>
+        <div id="asg-context" class="ai-context"></div>
+        <div id="asg-chat" class="slide-chat"></div>
+        <form id="asg-form" class="slide-chat-form">
+          <textarea id="asg-input" rows="3" maxlength="6000" aria-label="Your question"></textarea>
+          <button type="submit" id="asg-ask" class="primary">Ask</button>
+        </form>
+      </aside>
     </div>
 
     <!-- the student's own page -->
@@ -196,11 +209,11 @@
   <script src="/static/vendor/codemirror/matchbrackets.js"></script>
   <script src="/static/vendor/codemirror/closebrackets.js"></script>
   <script src="/static/vendor/codemirror/comment.js"></script>
-  <script src="/static/common.js?v=3"></script>
+  <script src="/static/common.js?v=4"></script>
   <script src="/static/practice.js?v=4"></script>
   <script src="/static/lectures.js?v=5"></script>
-  <script src="/static/assignments.js?v=6"></script>
-  <script src="/static/profile.js?v=3"></script>
+  <script src="/static/assignments.js?v=7"></script>
+  <script src="/static/profile.js?v=4"></script>
   <script src="/static/app.js?v=5"></script>
 </body>
 </html>

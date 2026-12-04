@@ -67,6 +67,8 @@ def fake_model(monkeypatch):
         seen.append(prompt)
         if "student's submitted notebook" in prompt:
             return "## Summary\nGood work on the forest.\n## Section by section\n✅ part done", {"cost": 0.001}
+        if "margin comments" in prompt:          # the feedback's points placed beside the code (cell 2 is code)
+            return '```json\n{"comments": [{"cell": 2, "mark": "⚠", "text": "Use 100 trees here."}]}\n```', {"cost": 0.0005}
         return "**Answer:** x1 = [1]\n**Explanation:** split at index 1.", {"cost": 0.0005}
 
     async def fake_stream(model, messages, max_tokens, reasoning_effort=None):
@@ -134,14 +136,15 @@ def test_students_see_own_work_or_only_the_handout(client, fake_model):
     client.patch(f"/api/admin/assignments/{aid}", json={"visible": True})
     client.post(f"/api/admin/assignments/{aid}/generate")
     summary = wait_generated(client, aid)
-    assert summary["counts"]["done"] == 2 and summary["cost_usd"] == pytest.approx(0.002)
+    assert summary["counts"]["done"] == 2 and summary["cost_usd"] == pytest.approx(0.003)   # feedback + comments
     assert any("Reference solution" in p and "rf = RandomForestClassifier()" in p for p in fake_model)
 
     login_student(client, "Jane Doe", "jdoe1")
     assert [(a["title"], a["submitted"]) for a in client.get("/api/assignments").json()] == [("Homework 3", True)]
     view = client.get(f"/api/assignments/{aid}").json()
     assert view["mode"] == "submission" and [p["part"] for p in view["parts"]] == ["hw3-1.ipynb", "hw3-2.ipynb"]
-    assert all(p["feedback"] is None for p in view["parts"])                  # not released yet
+    assert all(p["feedback"] is None and p["annotations"] == [] for p in view["parts"])   # not released yet
+    assert "submitted_at" not in view["parts"][0]
     status, _ = chat(client, "why?", assignment={"id": aid})
     assert status == 403
 
@@ -160,10 +163,17 @@ def test_students_see_own_work_or_only_the_handout(client, fake_model):
     login_student(client, "Jane Doe", "jdoe1")
     view = client.get(f"/api/assignments/{aid}").json()
     assert view["parts"][0]["feedback"].startswith("## Summary")
+    # The feedback's points beside the code: cell numbers match the cells shown.
+    assert view["parts"][0]["annotations"] == [{"n": 2, "mark": "⚠️", "text": "Use 100 trees here."}]
+    assert [c["n"] for c in view["parts"][0]["cells"]] == [1, 2]
     status, events = chat(client, "Is my forest right?", assignment={"id": aid, "part": "hw3-1.ipynb"})
     assert status == 200 and events[-1]["status"] == "ok"
     assert [s["source"] for s in events[0]["sources"][:2]] == ["Homework 3 — your submission", "Homework 3 — AI feedback"]
     assert "their own submitted work for Homework 3" in fake_model[-1]
+    # Asking about one cell: that cell and the comment beside it come first.
+    status, events = chat(client, "Why only a warning?", assignment={"id": aid, "part": "hw3-1.ipynb", "cell": 2})
+    assert status == 200 and events[0]["sources"][0]["location"] == "hw3-1.ipynb, cell 2"
+    assert "Use 100 trees here." in fake_model[-1] and "asking about cell 2" in fake_model[-1]
 
     login_student(client, "Lilian Late", "llate2")
     assert client.get(f"/api/assignments/{aid}").json()["mode"] == "handout"   # release changes nothing for her
@@ -323,7 +333,7 @@ def test_feedback_follows_the_staff_grades(client, fake_model):
     r = client.post(f"/api/admin/submissions/{listing['submissions'][0]['id']}/rewrite")
     assert r.status_code == 200 and r.json()["started"]
     wait_generated(client, aid)
-    assert len(fake_model) == before + 1
+    assert len(fake_model) == before + 2                      # its feedback, then the comments beside the code
 
     # Students never see the grading, and can't reach it.
     client.patch(f"/api/admin/assignments/{aid}", json={"visible": True, "released": True})
@@ -504,3 +514,39 @@ def test_test_account_sees_hidden_work_and_exam_scores(client, fake_model):
     client.patch(f"/api/admin/assignments/{exam}", json={"released": True})
     login_student(client, "Lilian Late", "llate2")
     assert client.get("/api/profile").json()["homework"][0]["score"] == {"score": 7, "out_of": 15}
+
+
+def test_comments_beside_the_code_follow_the_feedback(client, fake_model):
+    aid, _ = setup_homework(client)
+    client.post(f"/api/admin/assignments/{aid}/generate")
+    wait_generated(client, aid)
+    sub = client.get(f"/api/admin/assignments/{aid}/submissions").json()["submissions"][0]
+    assert client.get(f"/api/admin/submissions/{sub['id']}").json()["annotations"] == [
+        {"n": 2, "mark": "⚠️", "text": "Use 100 trees here."}]
+
+    # The TA edits the feedback: the comments are made again from the new text.
+    calls = len(fake_model)
+    assert client.put(f"/api/admin/submissions/{sub['id']}/feedback", json={"text": "## Summary\nCheck the tree count."}).status_code == 200
+    wait_generated(client, aid)
+    assert len(fake_model) == calls + 1 and "Check the tree count." in fake_model[-1] and "margin comments" in fake_model[-1]
+    assert client.get(f"/api/admin/submissions/{sub['id']}").json()["annotations"] == [
+        {"n": 2, "mark": "⚠️", "text": "Use 100 trees here."}]
+
+    # Feedback written before comments existed gets them on the next "Write AI feedback", without being rewritten.
+    from app import db
+    with db.get_conn() as conn:
+        conn.execute("UPDATE submissions SET annotations = NULL WHERE assignment_id = ?", (aid,))
+    calls = len(fake_model)
+    client.post(f"/api/admin/assignments/{aid}/generate")
+    wait_generated(client, aid)
+    assert len(fake_model) == calls + 2 and all("margin comments" in p for p in fake_model[-2:])
+    assert client.get(f"/api/admin/submissions/{sub['id']}").json()["feedback"] == "## Summary\nCheck the tree count."
+
+
+def test_margin_comments_are_checked():
+    from app.assignments import parse_annotations
+    reply = ('Here you go:\n```json\n{"comments": [{"cell": 30, "mark": "❌", "text": "X_test  comes from the\\n training set."},'
+             '{"cell": 3, "mark": "💡", "text": "a markdown cell"}, {"cell": 31, "mark": "!!", "text": "unknown mark"},'
+             '{"cell": "x", "mark": "⚠️", "text": "no cell"}, {"cell": 31, "mark": "✗", "text": ""}]}\n```')
+    assert parse_annotations(reply, {30, 31}) == [{"n": 30, "mark": "❌", "text": "X_test comes from the training set."}]
+    assert parse_annotations("Sorry, I can't.", {1}) == [] and parse_annotations("{not json}", {1}) == []

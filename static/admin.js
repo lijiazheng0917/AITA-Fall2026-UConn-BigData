@@ -595,6 +595,12 @@ async function viewSubmission(id) {
         } }, 'Rewrite with AI'),
         el('button', { type: 'button', class: 'ghost', onclick: () => { asgState.viewing = null; box.replaceChildren(); TAB_RENDERERS.assignments(); } }, 'Close')),
       el('h3', {}, 'Preview'), preview,
+      el('h3', {}, 'Comments beside the code (made from this feedback; shown next to the cells they\'re about)'),
+      s.annotations === null
+        ? el('p', { class: 'muted small' }, 'Not made yet: they\'re made automatically after the feedback is written or saved.')
+        : s.annotations.length
+          ? el('ul', { class: 'small' }, s.annotations.map((x) => el('li', {}, `Cell ${x.n}: ${x.mark} ${x.text}`)))
+          : el('p', { class: 'muted small' }, 'None: the feedback has no points about specific cells.'),
       el('h3', {}, 'Your grade for this student (all parts; sent to the AI)'), grade,
       el('div', { class: 'muted small', style: 'margin-top:4px' }, s.score
         ? `Once the feedback is released, the student sees only their score on their page: ${s.score.score}${s.score.out_of ? ` / ${s.score.out_of}` : ''}. Your notes stay private.`

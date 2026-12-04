@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 
 from . import assignments, config, db, grades, llm, prompts, roster, security, slides
 from . import settings as settings_mod
-from .ingest import display_outputs, notebook_cells, notebook_model_text, notebook_title, notebook_view
+from .ingest import display_outputs, notebook_cell_pieces, notebook_cells, notebook_model_text, notebook_title, notebook_view
 from .search import Hit
 from .search import index_manager, material_files
 
@@ -459,6 +459,7 @@ class AssignmentFocus(BaseModel):
     id: int
     part: str | None = Field(default=None, max_length=200)
     qno: int | None = None
+    cell: int | None = Field(default=None, ge=1, le=100000)   # a cell of the student's submission they clicked
 
 
 class CodeContext(BaseModel):
@@ -1034,13 +1035,24 @@ def _assignment_context(actor: Actor, focus: AssignmentFocus) -> tuple[list[Hit]
     if focus.part:
         subs = [x for x in subs if x["part"] == focus.part] or subs
     hits = []
+    cell_note = ""
+    if focus.cell:                          # the cell they clicked comes first, with the comments beside it
+        nb = assignments.load_notebook(subs[0]["stored"])
+        piece = dict(notebook_cell_pieces(nb, output_chars=1500)).get(focus.cell)
+        if piece:
+            notes = [x for x in json.loads(subs[0]["annotations"] or "[]") if x.get("n") == focus.cell]
+            if notes:
+                piece += "\n\nComments shown beside this cell:\n" + "\n".join(f"{x['mark']} {x['text']}" for x in notes)
+            hits.append(Hit(f"{a['title']} — your submission", f"{subs[0]['part'] or 'notebook'}, cell {focus.cell}", piece, 1.0))
+            cell_note = f" They are asking about cell {focus.cell} of their notebook, excerpt [1]."
     for sub in subs[:2]:
         hits.append(Hit(f"{a['title']} — your submission", sub["part"] or "notebook",
                         notebook_model_text(assignments.load_notebook(sub["stored"]), limit=8000), 1.0))
         if sub["feedback"]:
             hits.append(Hit(f"{a['title']} — AI feedback", sub["part"] or "notebook", sub["feedback"], 1.0))
     note = (f"(The student is asking about their own submitted work for {a['title']} and the feedback on it, shown as the "
-            "first excerpts. The assignment is closed and they have submitted, so you may explain the correct approach in full.")
+            "first excerpts." + cell_note + " The assignment is closed and they have submitted, so you may explain the "
+            "correct approach in full.")
     with db.get_conn() as conn:
         graded = conn.execute("SELECT 1 FROM grades WHERE assignment_id = ? AND student_id = ?",
                               (a["id"], actor.student["id"])).fetchone()
@@ -1091,8 +1103,9 @@ async def get_assignment(aid: int, request: Request):
         except Exception:
             cells = []
         released = (bool(a["released"]) or actor.preview) and sub["feedback_state"] == "done"
-        parts.append({"part": sub["part"], "original_name": sub["original_name"], "submitted_at": sub["submitted_at"],
-                      "cells": cells, "feedback": sub["feedback"] if released else None})
+        parts.append({"part": sub["part"], "original_name": sub["original_name"], "cells": cells,
+                      "feedback": sub["feedback"] if released else None,
+                      "annotations": json.loads(sub["annotations"] or "[]") if released else []})
     return {**base, "mode": "submission", "parts": parts}
 
 
@@ -1352,6 +1365,7 @@ async def admin_get_submission(sub_id: int, request: Request):
             "feedback": row["feedback"], "feedback_state": row["feedback_state"], "feedback_error": row["feedback_error"],
             "grade": grade["details"] if grade else "",
             "score": grades.score_of(grade["details"]) if grade else None,
+            "annotations": json.loads(row["annotations"]) if row["annotations"] else None,
             "cells": notebook_view(assignments.load_notebook(row["stored"]))}
 
 
@@ -1376,12 +1390,16 @@ async def admin_edit_grade(sub_id: int, body: TextIn, request: Request):
 
 @app.put("/api/admin/submissions/{sub_id}/feedback")
 async def admin_edit_feedback(sub_id: int, body: TextIn, request: Request):
+    """Save the TA's edit; the comments beside the code are then made again from the new text."""
     require_staff(request)
     with db.get_conn() as conn:
-        cur = conn.execute("UPDATE submissions SET feedback = ?, feedback_state = 'done', feedback_error = NULL WHERE id = ?",
-                           (body.text.strip(), sub_id))
+        cur = conn.execute("UPDATE submissions SET feedback = ?, feedback_state = 'done', feedback_error = NULL, "
+                           "annotations = NULL WHERE id = ?", (body.text.strip(), sub_id))
+        row = conn.execute("SELECT assignment_id FROM submissions WHERE id = ?", (sub_id,)).fetchone()
     if cur.rowcount == 0:
         raise HTTPException(404, "Submission not found.")
+    if config.OPENROUTER_API_KEY:
+        assignments.jobs.start(row["assignment_id"])
     return {"ok": True}
 
 

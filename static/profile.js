@@ -32,7 +32,7 @@ const Profile = (() => {
         : !h.released_to_students && p.preview ? 'not released to students' : '';
       let submission;
       if (exam) submission = el('span', { class: 'muted' }, 'Exam');
-      else if (h.submitted) submission = `Submitted${h.submitted_at ? ` ${formatLocal(h.submitted_at)}` : ''}`;
+      else if (h.submitted) submission = 'Submitted';
       else submission = el('span', { class: 'muted' }, 'Not submitted');
       return el('tr', {},
         el('td', {}, h.title, note ? el('div', { class: 'muted small' }, note) : null),

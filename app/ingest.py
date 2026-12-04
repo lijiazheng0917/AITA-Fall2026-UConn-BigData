@@ -291,13 +291,14 @@ def display_outputs(cell: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def notebook_view(nb: dict[str, Any]) -> list[dict[str, Any]]:
-    """Cells for read-only display: [{type, source, outputs?}]."""
+    """Cells for read-only display: [{n, type, source, outputs?}], where n is the cell's position in the
+    notebook (1-based, the "[cell n]" the model sees), so comments about a cell can be shown beside it."""
     cells = []
-    for cell in notebook_cells(nb):
+    for n, cell in enumerate(notebook_cells(nb), start=1):
         kind = cell.get("cell_type")
         if kind not in ("markdown", "code"):
             continue
-        item: dict[str, Any] = {"type": kind, "source": _join(cell.get("source"))}
+        item: dict[str, Any] = {"n": n, "type": kind, "source": _join(cell.get("source"))}
         if kind == "code":
             item["outputs"] = display_outputs(cell)
         cells.append(item)
