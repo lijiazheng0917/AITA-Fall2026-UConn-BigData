@@ -541,6 +541,14 @@ async function viewSubmission(id) {
           try { await call(`/api/admin/submissions/${id}/feedback`, { method: 'PUT', body: { text: feedback.value } }); toast('Feedback saved'); }
           catch (err) { toast(err.message, true); }
         } }, 'Save feedback'),
+        el('button', { type: 'button', class: 'ghost', onclick: async () => {
+          if (!confirm('Have the AI write this feedback again? It replaces the current text, including your edits.')) return;
+          try {
+            const r = await call(`/api/admin/submissions/${id}/rewrite`, { method: 'POST' });
+            toast(r.started ? 'Rewriting; this takes about a minute' : 'Queued: click "Write AI feedback" when the current run finishes');
+            asgState.viewing = null; box.replaceChildren(); await TAB_RENDERERS.assignments();
+          } catch (err) { toast(err.message, true); }
+        } }, 'Rewrite with AI'),
         el('button', { type: 'button', class: 'ghost', onclick: () => { asgState.viewing = null; box.replaceChildren(); TAB_RENDERERS.assignments(); } }, 'Close')),
       el('h3', {}, 'Preview'), preview,
       el('h3', {}, 'Your grade for this student (all parts; sent to the AI, never shown to students)'), grade,

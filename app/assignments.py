@@ -67,9 +67,9 @@ GRADED_RULES = """
 
 The course staff's grading above is final, and your feedback must agree with it:
 - Mark a section ✅ if it received full credit, ⚠️ if it lost some points and ❌ if it received none. Where the handout's sections and the graded items don't line up one to one, a section gets ⚠️ or ❌ only if points were taken off for something in it.
-- For every deduction, explain what was wrong or missing (based on the grader's notes, pointing to the student's code) and how to fix it.
+- For every deduction in this notebook, explain what was wrong or missing (based on the grader's notes, pointing to the student's code) and how to fix it.
 - Don't mark problems the grader didn't take points off for, and don't question the grade; you may mention such a problem briefly as a tip under a ✅ section.
-- Don't mention scores, points lost or the grading record itself."""
+- Don't state scores or how many points were lost, and don't quote the grading record: write as the student's TA explaining their work."""
 
 EXAM_SYSTEM = (
     "You are an expert teaching assistant for the course {course}. You write correct, concise model answers "
@@ -96,10 +96,32 @@ def grading_text(rubric: str, details: str, part: str, parts: list[str]) -> tupl
         lines += ["Grading rubric:", rubric, ""]
     if details:
         if len(parts) > 1 and part in parts:
-            lines.append(f"The grades below may cover all {len(parts)} parts of the assignment ({', '.join(parts)}); "
-                         f"this notebook is {part} (part {parts.index(part) + 1}), so use only what applies to it.")
+            details = _rows_for_part(details, part, parts)
+            numbers = _part_numbers(parts)
+            which = f" (part {numbers[parts.index(part)]})" if numbers else ""
+            lines.append(f"This homework has {len(parts)} parts ({', '.join(parts)}) and this notebook is {part}{which}. "
+                         "The grades below may cover every part: write only about this part, and leave out graded items "
+                         "and deductions that belong to the other parts.")
         lines += ["How the grader scored this student, with their notes:", details, ""]
     return "\n".join(lines) + "\n", GRADED_RULES if details else ""
+
+
+def _part_numbers(parts: list[str]) -> list[str] | None:
+    """Each part's number from its file name (hw3-2.ipynb -> "2"), if every part has a different one."""
+    numbers = [str(int(found[-1])) if (found := re.findall(r"\d+", Path(name).stem)) else "" for name in parts]
+    return numbers if all(numbers) and len(set(numbers)) == len(numbers) else None
+
+
+def _rows_for_part(details: str, part: str, parts: list[str]) -> str:
+    """Drop grade rows that name another part ("Part: 2"), so feedback on one notebook isn't about the other."""
+    numbers = _part_numbers(parts) or [""] * len(parts)
+    others = set()
+    for name, number in zip(parts, numbers):
+        if name != part:
+            others |= {name.lower(), Path(name).stem.lower()} | ({number} if number else set())
+    kept = [line for line in details.splitlines()
+            if not ((m := re.search(r"(?:^- |; )Part: ([^;]+)", line)) and m.group(1).strip().lower() in others)]
+    return "\n".join(kept)
 
 
 def feedback_prompt(a: Any, part: str, student_nb: dict[str, Any], handout_text: dict[str, str],

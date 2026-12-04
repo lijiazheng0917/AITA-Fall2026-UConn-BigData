@@ -1088,6 +1088,22 @@ async def admin_edit_feedback(sub_id: int, body: TextIn, request: Request):
     return {"ok": True}
 
 
+@app.post("/api/admin/submissions/{sub_id}/rewrite")
+async def admin_rewrite_feedback(sub_id: int, request: Request):
+    """Have the AI write this one submission's feedback again (replacing it, edits included)."""
+    require_staff(request)
+    if not config.OPENROUTER_API_KEY:
+        raise HTTPException(400, "Set OPENROUTER_API_KEY first; the AI writes the feedback and answers.")
+    with db.get_conn() as conn:
+        row = conn.execute("SELECT assignment_id FROM submissions WHERE id = ?", (sub_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "Submission not found.")
+        conn.execute("UPDATE submissions SET feedback_state = 'pending', feedback_error = NULL "
+                     "WHERE id = ? AND feedback_state != 'running'", (sub_id,))
+    started = assignments.jobs.start(row["assignment_id"])
+    return {"started": started}
+
+
 @app.delete("/api/admin/submissions/{sub_id}")
 async def admin_delete_submission(sub_id: int, request: Request):
     require_staff(request)

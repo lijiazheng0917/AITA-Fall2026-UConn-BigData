@@ -313,7 +313,17 @@ def test_feedback_follows_the_staff_grades(client, fake_model):
     part2 = next(p for p in prompts if "mlp = MLPClassifier()" in p)
     assert "No hidden layer." in part2 and "100 trees 5; fit 5." in part2
     assert "this notebook is hw3-2.ipynb (part 2)" in part2
+    assert "Scored item: Random forest" not in part2                           # rows of the other part are left out
+    part1 = next(p for p in prompts if "rf = RandomForestClassifier()" in p)
+    assert "Scored item: Random forest" in part1 and "Scored item: MLP" not in part1
     assert "your feedback must agree with it" in part2 and "Jane" not in part2
+
+    # One submission can be rewritten on its own.
+    before = len(fake_model)
+    r = client.post(f"/api/admin/submissions/{listing['submissions'][0]['id']}/rewrite")
+    assert r.status_code == 200 and r.json()["started"]
+    wait_generated(client, aid)
+    assert len(fake_model) == before + 1
 
     # Students never see the grading, and can't reach it.
     client.patch(f"/api/admin/assignments/{aid}", json={"visible": True, "released": True})
@@ -342,3 +352,18 @@ def test_feedback_follows_the_staff_grades(client, fake_model):
     # A file without any NetIDs is refused and changes nothing.
     r = client.post(f"/api/admin/assignments/{aid}/grades", files=[("files", ("rubric.csv", b"Item,Max\nForest,10\n", "text/csv"))])
     assert r.status_code == 400 and "NetIDs" in r.json()["detail"]
+
+
+def test_grade_rows_of_other_parts_are_dropped_only_when_clear():
+    from app.assignments import _rows_for_part, grading_text
+    rows = "- Part: 1; Item: Forest\n- Part: 2; Item: MLP\n- Part: classification; Item: SVM\n- Score: 90"
+    assert _rows_for_part(rows, "hw3-1.ipynb", ["hw3-1.ipynb", "hw3-2.ipynb"]) == \
+        "- Part: 1; Item: Forest\n- Part: classification; Item: SVM\n- Score: 90"
+    # Names without part numbers: a bare "Part: 2" can't be placed, so only rows naming the other file go.
+    parts = ["regression.ipynb", "classification.ipynb"]
+    assert _rows_for_part(rows, "regression.ipynb", parts) == "- Part: 1; Item: Forest\n- Part: 2; Item: MLP\n- Score: 90"
+    block, rules = grading_text("", rows, "regression.ipynb", parts)
+    assert "this notebook is regression.ipynb. " in block and "agree with it" in rules
+    assert grading_text("", "", "x", []) == ("", "")
+    block, rules = grading_text("Forest 10", "", "x", [])                    # rubric only: no "must agree" rules
+    assert "Grading rubric:\nForest 10" in block and rules == ""
