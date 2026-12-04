@@ -132,16 +132,37 @@ def main() -> int:
             img.scroll_into_view_if_needed()
             page.wait_for_function("img => img.complete && img.naturalWidth > 0", arg=img.element_handle())
             page.screenshot(path=str(SHOTS / "31-sources-as-slides.png"))
+            # clicking a card shows the slide large over the conversation, which stays; ← → go through the
+            # answer's cited slides; Esc or a click outside closes it
+            viewer = page.locator(".lightbox")
             target = cards.last
             want = slide_of(target)
             target.click()
-            expect(page.locator("#lectures-view")).to_be_visible()
-            expect(page.locator("#slide-pos")).to_have_text(f"{want} / 3")
-            page.click(".tabs button[data-view=chat]")
+            expect(viewer).to_be_visible()
+            expect(viewer.locator(".lightbox-title")).to_have_text(f"deck · Slide {want}")
+            page.wait_for_function("() => document.querySelector('.lightbox-img').naturalWidth > 0")
+            expect(page.locator("#chat-view")).to_be_visible()
+            page.screenshot(path=str(SHOTS / "32-slide-viewer.png"))
+            total = cards.count()
+            expect(viewer.locator(".lightbox-count")).to_have_text(f"{total} / {total}")
+            page.keyboard.press("ArrowLeft")
+            expect(viewer.locator(".lightbox-count")).to_have_text(f"{total - 1} / {total}")
+            page.keyboard.press("Escape")
+            expect(viewer).to_be_hidden()
+            target.click()
+            viewer.click(position={"x": 5, "y": 5})                                 # outside the slide
+            expect(viewer).to_be_hidden()
+            expect(page.locator("#chat-view")).to_be_visible()
+            # the [n] in the text shows its slide the same way; "Open in Lectures" goes there (Lectures hasn't
+            # been opened since the reload, so it opens that deck at that slide instead of the last one viewed)
             cite = page.locator("#messages .msg.assistant sup.cite").first
             n = cite.inner_text().strip("[]")
             want = slide_of(page.locator(f"#messages .slide-card[data-ns~='{n}']"))
             cite.click()
+            expect(viewer.locator(".lightbox-title")).to_have_text(f"deck · Slide {want}")
+            expect(viewer.locator(".lightbox-go")).to_have_text("Open in Lectures →")
+            viewer.locator(".lightbox-go").click()
+            expect(viewer).to_be_hidden()
             expect(page.locator("#lectures-view")).to_be_visible()
             expect(page.locator("#slide-pos")).to_have_text(f"{want} / 3")
 
@@ -154,6 +175,13 @@ def main() -> int:
             other = next(i for i in range(cards.count()) if slide_of(cards.nth(i)) != here)
             want = slide_of(cards.nth(other))
             cards.nth(other).click()
+            expect(viewer.locator(".lightbox-go")).to_have_text("Go to this slide →")
+            page.keyboard.press("ArrowRight" if other == 0 else "ArrowLeft")       # moves in the viewer only:
+            expect(page.locator("#slide-pos")).to_have_text(f"{here} / 3")        # the page underneath stays
+            page.keyboard.press("Escape")
+            cards.nth(other).click()
+            expect(viewer.locator(".lightbox-title")).to_have_text(f"deck · Slide {want}")
+            viewer.locator(".lightbox-go").click()
             expect(page.locator("#slide-pos")).to_have_text(f"{want} / 3")
             expect(chat.locator(".msg.assistant")).to_have_count(1)                # the answer is still there
             ask("And how does this slide fit in?")                                # a follow-up says where it is now

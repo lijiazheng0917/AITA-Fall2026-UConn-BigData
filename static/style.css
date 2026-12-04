@@ -174,7 +174,14 @@ details.source[open] > summary.source-row { border-bottom-left-radius: 0; border
   overflow: hidden; box-shadow: 0 1px 2px rgba(17, 24, 39, .05); transition: border-color .15s, box-shadow .15s;
 }
 .slide-card:hover { background: #fff; border-color: #93b4f5; box-shadow: 0 3px 10px rgba(37, 99, 235, .14); }
-.slide-card img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #f3f5f9; border-bottom: 1px solid var(--border); }
+.slide-card-thumb { position: relative; display: block; border-bottom: 1px solid var(--border); }
+.slide-card img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; background: #f3f5f9; }
+/* a magnifier over the picture on hover: clicking shows the slide large */
+.slide-card-thumb::after {
+  content: ''; position: absolute; inset: 0; opacity: 0; transition: opacity .15s;
+  background: rgba(37, 99, 235, .10) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%232563eb' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7' fill='white'/%3E%3Cpath d='M20 20l-4-4M11 8v6M8 11h6'/%3E%3C/svg%3E") center / 34px no-repeat;
+}
+.slide-card:hover .slide-card-thumb::after, .slide-card:focus-visible .slide-card-thumb::after { opacity: 1; }
 .slide-card-text { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; padding: 6px 9px 7px; font-size: 12.5px; }
 .slide-card-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .slide-card-nums { color: var(--primary); font-weight: 600; }
@@ -182,6 +189,28 @@ details.source[open] > summary.source-row { border-bottom-left-radius: 0; border
 .slide-card-open { color: var(--primary); }
 .slide-card:hover .slide-card-open { text-decoration: underline; }
 .slide-card.flash { border-color: #f5c84c; box-shadow: 0 0 0 3px #fff3c4; }
+/* a cited slide shown large over the page (common.js showSlides) */
+.lightbox { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(15, 23, 42, .72); }
+.lightbox-panel { width: min(1120px, 100%); max-height: 100%; display: flex; flex-direction: column; overflow: hidden; background: #fff; border-radius: 12px; box-shadow: 0 24px 64px rgba(0, 0, 0, .35); }
+.lightbox-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.lightbox-title { font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lightbox-nums { flex: none; color: var(--primary); font-weight: 600; font-size: 13px; }
+.lightbox-count { flex: none; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.lightbox-close { flex: none; font-size: 15px; }
+.lightbox-stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 14px 60px; background: #eef1f6; }
+.lightbox-img { display: block; max-width: 100%; max-height: calc(100vh - 200px); object-fit: contain; background: #fff; box-shadow: 0 2px 10px rgba(15, 23, 42, .18); }
+.lightbox-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 40px; height: 40px; padding: 0; border-radius: 50%; font-size: 26px; line-height: 1; background: #fff; box-shadow: var(--shadow); }
+.lightbox-nav.prev { left: 12px; }
+.lightbox-nav.next { right: 12px; }
+.lightbox-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 14px; border-top: 1px solid var(--border); }
+@media (max-width: 760px) {
+  .lightbox { padding: 8px; }
+  .lightbox-stage { padding: 10px 46px; }
+  .lightbox-nav { width: 34px; height: 34px; font-size: 22px; }
+  .lightbox-nav.prev { left: 6px; }
+  .lightbox-nav.next { right: 6px; }
+}
+
 /* what a citation opened (a slide, a notebook cell, a homework cell, feedback, an exam question): a brief glow */
 .flash-target { animation: flash-target 1.8s ease-out; }
 @keyframes flash-target { from { box-shadow: 0 0 0 4px rgba(37, 99, 235, .45); } to { box-shadow: 0 0 0 4px rgba(37, 99, 235, 0); } }

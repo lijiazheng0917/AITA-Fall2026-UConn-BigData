@@ -186,7 +186,8 @@ function linkCitations(container, sources, onClick) {
       for (const n of nums) {
         used.add(n);
         const s = byN.get(n);
-        const title = s.link && linkOpener ? `${sourceLabel(s)} (opens in ${PLACE[s.link.type]})` : sourceLabel(s);
+        const title = s.link?.type === 'slide' ? `${sourceLabel(s)} (click to see the slide)`
+          : s.link && linkOpener ? `${sourceLabel(s)} (opens in ${PLACE[s.link.type]})` : sourceLabel(s);
         frag.append(el('sup', { class: 'cite', title, onclick: (ev) => onClick(n, ev) }, `[${n}]`));
       }
       last = m.index + m[0].length;
@@ -215,24 +216,119 @@ function sourceLabel(s) {
 
 const citeNums = (ns) => ns.map((n) => `[${n}]`).join(' ');
 
-/** A cited slide as a card with its picture; `ns` are the citation numbers that point at it. */
-function slideCard(link, ns) {
-  const url = `/api/slides/${link.deck}/${link.page}.jpg`;
-  const parts = [
-    el('img', { src: url, alt: '', loading: 'lazy', decoding: 'async' }),
-    el('span', { class: 'slide-card-text' },
-      el('span', { class: 'slide-card-title' }, link.title),
-      el('span', { class: 'slide-card-nums' }, citeNums(ns)),
-      el('span', { class: 'slide-card-page' }, `Slide ${link.page}`),
-      el('span', { class: 'slide-card-open' }, linkOpener ? 'Open →' : 'Open ↗')),
-  ];
-  const common = { class: 'slide-card', dataset: { ns: ns.join(' ') } };
-  const label = `${link.title}, slide ${link.page}`;
-  if (!linkOpener) return el('a', { ...common, href: url, target: '_blank', rel: 'noopener', title: label }, ...parts);
+/** The slides an answer cites, one per slide with all the citation numbers that point at it: [{ link, ns }]. */
+function citedSlides(sources, used) {
+  const out = new Map();
+  for (const s of sources) {
+    if (!used.has(s.n) || s.link?.type !== 'slide') continue;
+    const key = `${s.link.deck}/${s.link.page}`;
+    if (!out.has(key)) out.set(key, { link: s.link, ns: [] });
+    out.get(key).ns.push(s.n);
+  }
+  return [...out.values()];
+}
+
+/** A cited slide as a card with its picture. Clicking it shows the slide large (see showSlides), so the student can
+    look at it and stay in the conversation; from there they can go to it in Lectures. */
+function slideCard(slides, i) {
+  const { link, ns } = slides[i];
   return el('button', {
-    ...common, type: 'button', title: `Open ${label} in Lectures`,
-    onclick: (ev) => linkOpener(link, ev.currentTarget),
-  }, ...parts);
+    type: 'button', class: 'slide-card', dataset: { ns: ns.join(' ') }, title: `See ${link.title}, slide ${link.page}`,
+    onclick: (ev) => showSlides(slides, i, ev.currentTarget),
+  },
+  el('span', { class: 'slide-card-thumb' }, el('img', { src: slideUrl(link), alt: '', loading: 'lazy', decoding: 'async' })),
+  el('span', { class: 'slide-card-text' },
+    el('span', { class: 'slide-card-title' }, link.title),
+    el('span', { class: 'slide-card-nums' }, citeNums(ns)),
+    el('span', { class: 'slide-card-page' }, `Slide ${link.page}`),
+    el('span', { class: 'slide-card-open' }, 'View')));
+}
+
+const slideUrl = (link) => `/api/slides/${link.deck}/${link.page}.jpg`;
+
+/* ---- a cited slide shown large over the page: its picture, which deck and slide it is, ← → between the answer's
+   cited slides, and (on the student page) a button to go to it in Lectures. Esc, ✕ or a click outside closes it. */
+let lightbox = null;
+
+function slideViewer() {
+  if (lightbox) return lightbox;
+  const lb = {
+    img: el('img', { class: 'lightbox-img', alt: '' }),
+    title: el('span', { class: 'lightbox-title' }),
+    nums: el('span', { class: 'lightbox-nums' }),
+    count: el('span', { class: 'lightbox-count' }),
+    prev: el('button', { type: 'button', class: 'lightbox-nav prev', 'aria-label': 'Previous cited slide', title: 'Previous (←)' }, '‹'),
+    next: el('button', { type: 'button', class: 'lightbox-nav next', 'aria-label': 'Next cited slide', title: 'Next (→)' }, '›'),
+    close: el('button', { type: 'button', class: 'ghost small lightbox-close', 'aria-label': 'Close', title: 'Close (Esc)' }, '✕'),
+    go: el('button', { type: 'button', class: 'primary lightbox-go' }),
+    slides: [], index: 0, from: null,
+  };
+  lb.root = el('div', { class: 'lightbox hidden', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Slide' },
+    el('div', { class: 'lightbox-panel' },
+      el('div', { class: 'lightbox-head' }, lb.title, lb.nums, el('span', { class: 'spacer' }), lb.count, lb.close),
+      el('div', { class: 'lightbox-stage' }, lb.prev, lb.img, lb.next),
+      el('div', { class: 'lightbox-foot' }, el('span', { class: 'muted small' }, 'Esc or a click outside closes this'), lb.go)));
+  lb.root.addEventListener('click', (ev) => { if (ev.target === lb.root) hideSlides(); });
+  lb.close.addEventListener('click', hideSlides);
+  lb.prev.addEventListener('click', () => showSlideAt(lb.index - 1));
+  lb.next.addEventListener('click', () => showSlideAt(lb.index + 1));
+  lb.go.addEventListener('click', () => {
+    const { link } = lb.slides[lb.index];
+    const from = lb.from;
+    hideSlides();
+    linkOpener(link, from);
+  });
+  lb.keydown = (ev) => {
+    if (ev.key === 'Escape') hideSlides();
+    else if (ev.key === 'ArrowLeft') showSlideAt(lb.index - 1);
+    else if (ev.key === 'ArrowRight') showSlideAt(lb.index + 1);
+    else return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();               // the page underneath (Lectures turns pages with ← →) mustn't react
+  };
+  document.body.append(lb.root);
+  lightbox = lb;
+  return lb;
+}
+
+/** Show the cited `slides` ([{ link, ns }]) large over the page, from slides[index]. `from`: what was clicked (focus
+    goes back there on closing, and it tells "go to the slide" whether this is in the Lectures page's own chat). */
+function showSlides(slides, index, from) {
+  const lb = slideViewer();
+  lb.slides = slides;
+  lb.from = from;
+  lb.go.classList.toggle('hidden', !linkOpener);
+  lb.go.textContent = from?.closest?.('#lectures-view') ? 'Go to this slide →' : 'Open in Lectures →';
+  if (lb.root.classList.contains('hidden')) {
+    lb.root.classList.remove('hidden');
+    window.addEventListener('keydown', lb.keydown, true);
+  }
+  showSlideAt(index);
+  lb.close.focus();
+}
+
+function showSlideAt(i) {
+  const lb = lightbox;
+  const n = lb.slides.length;
+  lb.index = Math.min(Math.max(i, 0), n - 1);
+  const { link, ns } = lb.slides[lb.index];
+  lb.img.src = slideUrl(link);
+  lb.img.alt = `${link.title}, slide ${link.page}`;
+  lb.title.textContent = `${link.title} · Slide ${link.page}`;
+  lb.nums.textContent = citeNums(ns);
+  lb.count.textContent = n > 1 ? `${lb.index + 1} / ${n}` : '';
+  lb.prev.classList.toggle('hidden', n < 2);
+  lb.next.classList.toggle('hidden', n < 2);
+  lb.prev.disabled = lb.index === 0;
+  lb.next.disabled = lb.index === n - 1;
+}
+
+function hideSlides() {
+  const lb = lightbox;
+  if (!lb || lb.root.classList.contains('hidden')) return;
+  lb.root.classList.add('hidden');
+  window.removeEventListener('keydown', lb.keydown, true);
+  lb.from?.focus?.();
 }
 
 /** How a source is described: an icon, its name ("Computation on Arrays: Broadcasting", "Your submission"), which
@@ -311,11 +407,10 @@ function renderSources(sources, used) {
     places.get(key).ns.push(s.n);
   }
   const box = el('div', { class: 'sources' }, el('div', { class: 'sources-title' }, 'Sources'));
-  const all = [...places.values()];
-  const slides = all.filter((p) => p.opens && p.s.link.type === 'slide');
-  if (slides.length) box.append(el('div', { class: 'slide-cards' }, slides.map((p) => slideCard(p.s.link, p.ns))));
+  const slides = citedSlides(sources, used);
+  if (slides.length) box.append(el('div', { class: 'slide-cards' }, slides.map((_, i) => slideCard(slides, i))));
   const bySource = new Map();          // places that open, grouped by the source they're in (in order of citation)
-  for (const p of all.filter((x) => !slides.includes(x))) {
+  for (const p of [...places.values()].filter((x) => x.s.link?.type !== 'slide')) {
     const d = describe(p.s);
     const key = p.opens ? `${p.s.link.type}|${p.s.link.path || p.s.link.id || p.s.link.title}|${d.name}` : `n${p.s.n}`;
     if (!bySource.has(key)) bySource.set(key, []);
@@ -337,6 +432,11 @@ function renderAnswer(body, text, sources) {
   box.querySelector('.sources')?.remove();
   const used = linkCitations(body, sources || [], (n, ev) => {
     const link = (sources || []).find((s) => s.n === n)?.link;
+    if (link?.type === 'slide') {                   // see the slide first; going to Lectures is a button there
+      const slides = citedSlides(sources, used);
+      showSlides(slides, slides.findIndex((x) => x.ns.includes(n)), ev.currentTarget);
+      return;
+    }
     if (link && linkOpener) { linkOpener(link, ev.currentTarget); return; }
     const item = box.querySelector(`.sources [data-ns~="${n}"]`);
     if (!item) return;
