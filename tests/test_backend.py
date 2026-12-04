@@ -213,6 +213,8 @@ def test_pages_and_security_headers(client):
     r = client.get("/")
     assert r.status_code == 200
     assert "content-security-policy" in r.headers
+    assert client.get("/static/app.js").headers["cache-control"] == "no-cache"
+    assert "cache-control" not in client.get("/static/vendor/purify.min.js").headers
     r = client.get("/admin", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/?role=staff"
     assert client.get("/api/admin/students").status_code == 401

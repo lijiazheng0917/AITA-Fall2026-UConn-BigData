@@ -62,11 +62,17 @@ class SecurityHeadersMiddleware:
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
 
+        path = scope.get("path", "")
+        # The app's own JS/CSS: always revalidate (cheap 304s), so a page refresh picks up a new deploy.
+        revalidate = path.startswith("/static/") and not path.startswith("/static/vendor/")
+
         async def send_with_headers(message):
             if message["type"] == "http.response.start":
                 headers = list(message.get("headers", []))
                 present = {k.lower() for k, _ in headers}
                 headers.extend((k, v) for k, v in SECURITY_HEADERS if k not in present)
+                if revalidate and b"cache-control" not in present:
+                    headers.append((b"cache-control", b"no-cache"))
                 message["headers"] = headers
             await send(message)
 
