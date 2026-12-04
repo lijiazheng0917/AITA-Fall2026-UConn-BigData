@@ -1,92 +1,110 @@
 # AI TA
 
-A course-specific AI teaching assistant. Students sign in with their student ID and a password, ask questions that the AI answers from your course materials (with clickable citations), and practice Python right in the browser. TAs and instructors manage the roster, budgets and materials, and read feedback and conversations, from an admin page.
+An AI teaching assistant for a university course, built by the course's TA. Students sign in and find four things in one place: answers to their questions drawn from the course's own materials, the lecture slides with AI notes, their homework with feedback, and a Python notebook that runs in the browser. Every answer says where it came from, and every source opens that place: the slide, the notebook cell, the cell of their own homework.
 
-Screenshots are in [`docs/screenshots/`](docs/screenshots/).
+It was built for, and is used in, a Big Data Analytics course: NumPy and pandas, machine learning, deep learning, CNNs, RNNs, GANs and LLMs, taught with slides and weekly Jupyter notebooks, with homework and exams.
 
-## Features
+Because it holds students' work, grades and questions, much of the design is about privacy: what the AI is allowed to see, who can see whose data, and what leaves the server. See [Privacy and safety](#privacy-and-safety).
 
-**For students**
-- **Sign in** with student ID + password. The ID must be on your roster (case-insensitively). The first time they sign in, students choose their own password (at least 8 characters, stored only as a salted hash) and can change it later; staff see who has set one and can reset it. Until a student has chosen a password, anyone who knows their ID could choose it first, so ask students to sign in soon after you share the site. Ten wrong passwords lock an ID for 10 minutes.
-- **Attachments**: students can attach screenshots and files to a question (paperclip, paste or drop). Images go to the model as they are, scaled down in the browser; notebooks, PDFs, Word files and text or code files are read as text. Nothing is stored: the conversation keeps only the file names.
-- **Ask**: the AI retrieves relevant excerpts from the course materials before answering. Citations like [1] open the original excerpt. For homework it gives hints, not full solutions (editable in the system prompt).
-  Once a homework's feedback is released, questions also draw on the student's own submission and feedback when they relate to it (for example "what did I do wrong in hw2?"), never on anyone else's work.
-- **Budget**: each student has a dollar budget, and every question deducts its actual cost as reported by OpenRouter. By default students don't see the amount and only get a "usage limit reached" message if they run out. You can turn on a remaining-budget display in Settings.
-- **Feedback**: a feedback form, with an option to submit anonymously.
-- **Python practice**: a notebook-style editor that runs Python in the student's own browser ([Pyodide](https://pyodide.org)). It's free and puts no load on the server. A list on the left has the student's own notebooks (they can create, rename and delete them) and the course notebooks, grouped by folder. Everything is saved for the student automatically: their own notebooks, and their own copy of any course or assignment notebook they change (with "Revert to the original").
-  - numpy, pandas, matplotlib, seaborn, scipy, scikit-learn, sympy, statsmodels and networkx are included.
-  - Students can open your course notebooks, upload data files, and download their work as `.ipynb`.
-  - "Ask the AI TA" copies a cell's code and error into the chat.
+## The four sections
 
-**For TAs and instructors** (sign in with the shared staff password)
-- **Overview**: students, questions, spending, and OpenRouter key usage.
-- **Students & budgets**: import the roster (Excel or CSV, including Canvas gradebook exports), set budgets individually or for everyone, disable or remove students.
-- **Materials**: upload PDF, Jupyter notebooks, Markdown or text. Indexing (keyword + optional semantic search) runs automatically.
-- **Feedback** and **Conversations**: everything students submitted and asked, with the cost of each answer.
-- **Settings**: course name, model (any [OpenRouter](https://openrouter.ai/models) model), reasoning effort, embedding model, default budget, answer length, and the AI TA's system prompt.
-- Staff can try the chat and practice area without using any student's budget.
+### Ask
 
-## Getting started (after deploying)
+A chat with the course's AI TA.
 
-1. Open the site, choose **TA / Instructor**, and sign in with the staff password.
-2. In **Settings**, set the course name, model and default budget.
-3. In **Students & budgets**, import the roster.
-4. In **Materials**, upload your course materials. **Don't upload homework solutions, unreleased exams or grading rubrics.** A determined student may be able to get anything the AI can see out of it.
-5. Click **Try the chat and practice area** and ask a few questions yourself.
-6. Share the link with students.
+- Answers come from the course materials. Before answering, the app searches the slides, notebooks and documents, and the model answers from the excerpts it finds, citing them as [1], [2].
+- Each source opens where it is. A slide shows large over the conversation, with a button to go to it in Lectures. A notebook section opens in Python practice with the cell selected. The student's own homework or feedback opens in Assignments, at that cell or at the feedback.
+- A question about the student's own work ("why did I lose points on HW2?") also searches their submission and its feedback. It's only ever their own, and only after the TA has released the feedback.
+- For graded work, it's told to give hints rather than full solutions.
+- Students can attach screenshots and files: an error message, a plot, their notebook.
 
-### Roster format
+### Lectures
 
-An Excel (`.xlsx`) or CSV file whose first row is a header:
+The slides, page by page.
 
-| Name | Student ID | Budget |
-|---|---|---|
-| Jane Doe | 1234567 | 2 |
-| John Smith | 7654321 | |
+- Beside each slide: AI notes (what the slide shows, the idea explained, a takeaway) and a suggested question. They're written once per slide, from the slide's picture as well as its text.
+- A chat about the slide on screen. Each slide starts a fresh chat; earlier ones stay under Ask.
 
-- Separate `First Name` / `Last Name` columns also work, and so does a Canvas gradebook export (it uses `Student` and `SIS User ID`).
-- The ID is whatever students type to sign in: the school ID, a NetID, or a code you assign (a code you assign is the least sensitive). Rename the sign-in box, for example to "NetID", under Settings. IDs are matched case-insensitively.
-- `Budget` (USD) is optional. Students without one get the default budget from Settings.
-- Re-importing updates students by ID and never deletes anyone.
+### Assignments
 
-## Costs
+Each student's own homework and exams.
 
-- **Hosting**: Railway's Hobby plan is $5/month, which includes $5 of usage. That's typically enough for this app.
-- **AI model**: pay-as-you-go through OpenRouter. The most students can spend in total is the sum of their budgets, shown on the Overview page, plus whatever staff spend testing. Setting a spending limit on the OpenRouter API key is a good extra safeguard.
-- **Python practice**: free, because it runs in students' browsers.
+- Their submitted notebook with the AI feedback, and comments beside the cells the feedback is about: ❌ needs fixing, ⚠️ partly right, 💡 tip.
+- The feedback agrees with the official grades. It's written from the TA's grading spreadsheet, so every deduction is explained and full marks never get invented criticism.
+- A chat about their homework. Clicking a cell makes it the subject of the next question.
+- Exams show their questions and, once the staff release them, the model answers.
+- Students who didn't submit see only the original handout: no feedback, no answers and no AI help on that page.
 
-## Privacy
+### Python practice
 
-Student names, IDs, questions and feedback are stored in the app's database. Questions are also sent to the model provider through OpenRouter. In the US these are likely FERPA-protected education records, so check your institution's policy on third-party AI tools before using it with students. The sign-in page tells students that their questions are recorded.
+A notebook editor laid out like VS Code's, running real Python in the student's browser.
 
-## Deployment
+- NumPy, pandas, matplotlib, seaborn, scikit-learn, SciPy and more, through [Pyodide](https://pyodide.org) (CPython compiled to WebAssembly). Nothing runs on the server.
+- The course notebooks with their saved outputs, and the student's own notebooks, saved automatically.
+- An AI panel beside the notebook that sees the selected cell, its output or error, and the rest of the code.
 
-The app is a single Docker container. It stores everything in one data directory, which must be on a persistent volume.
+Around these: a personal page (scores, homework, and what their questions have cost: "Your TA is paying for you. You're welcome!"), a feedback form that can be anonymous, and an admin page for the course staff (roster and budgets, materials, assignments and grades, conversations, settings).
 
-| Environment variable | Purpose |
-|---|---|
-| `OPENROUTER_API_KEY` | OpenRouter API key. Without it the chat runs in demo mode with sample answers. |
-| `ADMIN_PASSWORD` | Password for TAs / instructors. |
-| `DATA_DIR` | Where the database, materials and index live. Defaults to `/data` in the Docker image; mount a persistent volume there. |
+## How it works
 
-On Railway, the setup is:
-1. Create a service from this repo (it builds the `Dockerfile`).
-2. Set the two variables above.
-3. Attach a volume at `/data`.
-4. Generate a public domain.
+One container: FastAPI and SQLite on the server, plain HTML and JavaScript in the browser (no build step), and one persistent volume for all data. Models are reached through [OpenRouter](https://openrouter.ai), so any model can be used, and the actual cost of every answer is recorded.
 
-The Docker build downloads Pyodide and the practice-area libraries and checks every file against its published hash (`scripts/fetch_pyodide.py`). Run a single instance. Per-student answer locks, rate limits and the search index live in process memory.
+**Search.** Materials are split into pieces that remember where they are: a PDF page, a range of notebook cells, a section of a document. A question is matched against them two ways, by keywords (BM25) and by meaning (embeddings), and the two rankings are merged with reciprocal rank fusion. The best pieces go to the model, numbered. Each one carries its place on the site, which is how a citation can open a slide or a notebook cell.
 
-## Development
+**Slides.** PDFs are rendered to images. A model reads each slide's picture and text and writes the notes and the suggested question. This happens once per slide, cached by the file's hash. The notes are added to the searchable text, so a diagram or a formula that isn't in the PDF's text can still be found.
+
+**Feedback.** The TA uploads the submissions and the grading spreadsheets (CSV or Excel, in any layout). The app finds each student's rows, works out the rubric, and has the model write feedback that matches those grades section by section. Short comments are then placed beside the cells and checked against the feedback: if the feedback finds nothing wrong, the comments can only be tips. Students see none of it until the TA has reviewed and released it.
+
+**Python in the browser.** Pyodide runs in a Web Worker and is served by the app itself; at build time every file is checked against its published hash. Plots come back as images, and the common IPython magics work.
+
+**Tests.** pytest for the server, and Playwright scripts that click through each page in a real browser.
+
+## Privacy and safety
+
+Students' questions, homework and grades are education records (in the US, likely protected by FERPA). The design answers four questions.
+
+### What can the AI see?
+
+Whatever a model can see, a determined student can get out of it by asking the right way. So the rule is: **never give the AI anything students mustn't see.**
+
+- Exams, solutions and grading rubrics are never among the materials it searches. Before an exam it gets only a short scope written by the staff (format and topics), which students may read in full. It hasn't seen the exam, and says so when asked for the questions.
+- Solutions the TA uploads are used only to write feedback. The chat students use never sees them.
+- Telling the model to give hints rather than answers is only a soft guard. The real guard is that it has no answers to give away.
+
+### Who can see whose data?
+
+Every request is checked on the server against the signed-in student.
+
+- A student only ever sees their own submissions, feedback, scores, notebooks and conversations. When a question brings in their homework, only their own work is searched.
+- Feedback, comments and exam answers stay hidden until the staff release them, and until then the AI won't discuss that work either.
+- Students who didn't submit an assignment see only its handout, and its page offers them no AI help.
+- Course staff can read conversations, to see where students struggle; the sign-in page tells students their questions are recorded. Feedback to the staff can be anonymous.
+
+### What leaves the server?
+
+- To the model provider, through OpenRouter: the question, the excerpts found for it, and, when relevant, the student's own homework. No names or student IDs are added. When feedback is written from a grading spreadsheet, its ID and name columns are dropped first. (A notebook is sent as the student wrote it, so a name typed into it would go too.)
+- Attached files and images are sent with the question but not stored; the conversation keeps only their names. Images are scaled down in the browser first.
+- Python code never leaves the browser.
+- The pages load nothing from other sites. Scripts, fonts and Pyodide are all served by the app, and the Content-Security-Policy stops a page from contacting any other site.
+
+### Who can sign in?
+
+- Only student IDs on the course roster. Students choose their own password the first time they sign in, and staff can reset it. Passwords are stored as salted PBKDF2-SHA256 hashes (600,000 iterations). Until a student has chosen a password, anyone who knows their ID could choose it first, so students should sign in soon after they get the link.
+- Ten wrong passwords lock an ID for ten minutes, and failed sign-ins are limited per address too. The staff password is separate and checked in constant time.
+- Sessions are random tokens kept on the server, in HttpOnly, SameSite cookies that are Secure over HTTPS.
+- Model output and notebook HTML are sanitized (DOMPurify) before they're shown, behind strict security headers.
+- Each student has a dollar budget, enforced on the server, so the course's API bill has a ceiling.
+
+The OpenRouter key and the staff password are environment variables. This repository holds code only: no student data and no course materials, which live on the server's volume.
+
+## Running it
+
+One Docker container with a persistent volume at `/data`, and two environment variables, `OPENROUTER_API_KEY` and `ADMIN_PASSWORD`. Run a single instance: rate limits and the search index live in memory.
 
 ```bash
-./run.sh                                   # local server at http://127.0.0.1:8000
-.venv/bin/python -m pytest tests/          # backend tests
-.venv/bin/python tests/e2e_browser.py      # clicks through the main flows in headless Chrome (needs playwright)
+./run.sh                                # local server at http://127.0.0.1:8000 (sample answers without a key)
+.venv/bin/python -m pytest tests/       # server tests
+.venv/bin/python tests/e2e_browser.py   # browser tests (needs Playwright); also e2e_lectures, e2e_assignments, e2e_layout
 ```
 
-- `app/`: backend (FastAPI + SQLite), with OpenRouter for chat and embeddings.
-- `static/`: frontend (plain HTML/JS, no build step).
-- `scripts/fetch_pyodide.py`: fetches the in-browser Python runtime.
-
-Third-party front-end libraries are vendored in `static/vendor/` with their licenses: marked, DOMPurify, KaTeX, highlight.js and CodeMirror 5.
+Front-end libraries are vendored in `static/vendor/` with their licenses: marked, DOMPurify, KaTeX, highlight.js and CodeMirror 5. Released under the MIT License.
