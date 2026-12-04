@@ -155,9 +155,9 @@ const Assignments = (() => {
       list = [];
     }
     renderList();
-    if (list.length) open(list[0].id);
+    if (list.length) open((list.find((a) => a.id === options.openId) || list[0]).id);
     else main().replaceChildren(el('p', { class: 'muted' }, 'Your TA hasn\'t posted any homework or exams here yet.'));
   }
 
-  return { start };
+  return { start, open };
 })();

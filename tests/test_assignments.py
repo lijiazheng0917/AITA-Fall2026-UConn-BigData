@@ -402,3 +402,51 @@ def test_chat_brings_in_the_students_own_homework(client, fake_model):
     # Nobody else's work, ever.
     login_student(client, "Lilian Late", "llate2")
     assert own_sources("Is my RandomForestClassifier code right?") == []
+
+
+def test_overall_score_is_read_from_the_grading_text():
+    from app.grades import score_of
+    assert score_of("f.csv\n- Score / 100: 90; Notes: Split isn't stratified; deduct 10.") == {"score": 90, "out_of": 100}
+    assert score_of("x.xlsx › Scores\n- Part 1 / 50: 50; Part 2 / 50: 43; Score / 100: 93\n\nx.xlsx › Item scores\n"
+                    "- Part: 1; Scored item: Forest; Earned: 5; Maximum: 5") == {"score": 93, "out_of": 100}
+    assert score_of("g.csv\n- Score: 18; Notes: lacks n_estimators") == {"score": 18, "out_of": None}
+    assert score_of("Total: 17 out of 20 (late)") == {"score": 17, "out_of": 20}
+    assert score_of("x.xlsx › Scores\n- Submission: Not in export") is None and score_of("Great work!") is None
+
+
+def test_students_page_shows_their_homework_score_and_spending(client, fake_model):
+    aid, _ = setup_homework(client)
+    client.post(f"/api/admin/assignments/{aid}/grades", files=[("files", ("grades.xlsx", grades_xlsx(), "application/octet-stream"))])
+    sid = client.get(f"/api/admin/assignments/{aid}/submissions").json()["submissions"][0]["id"]
+    assert client.get(f"/api/admin/submissions/{sid}").json()["score"] == {"score": 17, "out_of": 20}
+    assert client.get("/api/profile").status_code == 400                          # staff have no student page
+
+    login_student(client, "Jane Doe", "jdoe1")
+    page = client.get("/api/profile").json()
+    assert page["name"] == "Jane Doe" and page["student_no"] == "jdoe1" and page["homework"] == []   # hidden homework
+    assert page["questions"] == 0 and page["spent_usd"] == 0 and page["password_set_at"]
+
+    client.post("/api/logout")
+    staff_login(client)
+    client.patch(f"/api/admin/assignments/{aid}", json={"visible": True})
+    login_student(client, "Jane Doe", "jdoe1")
+    hw = client.get("/api/profile").json()["homework"]
+    assert [(h["title"], h["submitted"], h["released"], h["score"]) for h in hw] == [("Homework 3", True, False, None)]
+    assert hw[0]["submitted_at"] == "2026-11-12 09:30:00"
+
+    client.post("/api/logout")
+    staff_login(client)
+    client.patch(f"/api/admin/assignments/{aid}", json={"released": True})
+    login_student(client, "Jane Doe", "jdoe1")
+    r = client.get("/api/profile")
+    assert r.json()["homework"][0]["score"] == {"score": 17, "out_of": 20}          # only after release
+    assert "hidden layer" not in r.text and "Random forest" not in r.text           # never the grader's notes
+    chat(client, "Is my RandomForestClassifier code right?")
+    page = client.get("/api/profile").json()
+    assert page["questions"] == 1 and page["spent_usd"] >= 0
+
+    login_student(client, "Lilian Late", "llate2")                                   # didn't submit
+    assert client.get("/api/profile").json()["homework"] == [
+        {"id": aid, "title": "Homework 3", "submitted": False, "submitted_at": None, "released": True, "score": None}]
+    client.post("/api/logout")
+    assert client.get("/api/profile").status_code == 401

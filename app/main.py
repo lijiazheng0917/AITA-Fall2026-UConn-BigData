@@ -307,6 +307,32 @@ async def student_first_password(body: PasswordSetupIn, request: Request, respon
     return _start_student_session(request, response, student)
 
 
+@app.get("/api/profile")
+async def my_profile(request: Request):
+    """A student's own page: who they are, their homework and scores, and what their questions have cost."""
+    actor = current_actor(request)
+    if actor.student is None:
+        raise HTTPException(400, "Course staff don't have a student page.")
+    st = actor.student
+    with db.get_conn() as conn:
+        questions = conn.execute(
+            "SELECT COUNT(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id "
+            "WHERE c.student_id = ? AND c.is_staff = 0 AND m.role = 'user'", (st["id"],)).fetchone()[0]
+        homework = []
+        for a in conn.execute("SELECT * FROM assignments WHERE visible = 1 AND kind = 'homework' ORDER BY position, id"):
+            submitted = conn.execute("SELECT MAX(submitted_at) AS at, COUNT(*) AS n FROM submissions "
+                                     "WHERE assignment_id = ? AND student_id = ?", (a["id"], st["id"])).fetchone()
+            grade = conn.execute("SELECT details FROM grades WHERE assignment_id = ? AND student_id = ?",
+                                 (a["id"], st["id"])).fetchone()
+            # Same rule as the feedback: nothing about grading until the TA releases it. Only the score, never notes.
+            score = grades.score_of(grade["details"]) if grade and a["released"] else None
+            homework.append({"id": a["id"], "title": a["title"], "submitted": bool(submitted["n"]),
+                             "submitted_at": submitted["at"], "released": bool(a["released"]), "score": score})
+    return {"name": st["name"], "student_no": st["student_no"], "id_label": settings_mod.load().id_label,
+            "password_set_at": st["password_set_at"], "spent_usd": round(float(st["spent_usd"]), 6),
+            "questions": questions, "homework": homework}
+
+
 @app.post("/api/password/change")
 async def student_change_password(body: PasswordChangeIn, request: Request):
     actor = current_actor(request)
@@ -1137,6 +1163,7 @@ async def admin_get_submission(sub_id: int, request: Request):
             "original_name": row["original_name"], "submitted_at": row["submitted_at"],
             "feedback": row["feedback"], "feedback_state": row["feedback_state"], "feedback_error": row["feedback_error"],
             "grade": grade["details"] if grade else "",
+            "score": grades.score_of(grade["details"]) if grade else None,
             "cells": notebook_view(assignments.load_notebook(row["stored"]))}
 
 

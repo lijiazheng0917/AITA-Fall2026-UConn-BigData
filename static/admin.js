@@ -510,7 +510,8 @@ function gradesPanel(x, data) {
     el('p', { class: 'muted small' }, 'Import the spreadsheet you graded with (CSV or Excel, any layout with a NetID column: '
       + 'a score and notes per student, or one row per graded item; every Excel sheet is read). '
       + 'The AI feedback then agrees with your grades: ✅ ⚠️ ❌ follow your deductions and it explains each one. '
-      + 'Your grades and notes are sent to the AI model but never shown to students, and the feedback doesn\'t mention scores. '
+      + 'Your grades and notes are sent to the AI model. Students never see your notes or the item scores, and the feedback doesn\'t mention scores; '
+      + 'once you release the feedback, each student sees just their own total score on their page. '
       + 'Importing replaces the grades imported before for this homework.'),
     el('div', { class: 'form-row' }, fileIn, importBtn),
     asgState.gradeNotes.length ? el('ul', { class: 'warn', style: 'margin-top:10px' }, asgState.gradeNotes.map((n) => el('li', {}, n))) : null,
@@ -559,7 +560,10 @@ async function viewSubmission(id) {
         } }, 'Rewrite with AI'),
         el('button', { type: 'button', class: 'ghost', onclick: () => { asgState.viewing = null; box.replaceChildren(); TAB_RENDERERS.assignments(); } }, 'Close')),
       el('h3', {}, 'Preview'), preview,
-      el('h3', {}, 'Your grade for this student (all parts; sent to the AI, never shown to students)'), grade,
+      el('h3', {}, 'Your grade for this student (all parts; sent to the AI)'), grade,
+      el('div', { class: 'muted small', style: 'margin-top:4px' }, s.score
+        ? `Once the feedback is released, the student sees only their score on their page: ${s.score.score}${s.score.out_of ? ` / ${s.score.out_of}` : ''}. Your notes stay private.`
+        : 'No overall score found in this text (e.g. "Score / 100: 93"), so the student won\'t see one. Your notes stay private.'),
       el('div', { style: 'margin-top:6px' }, saveGrade),
       el('h3', {}, 'Submitted notebook'), notebook));
     box.scrollIntoView({ behavior: 'smooth', block: 'start' });

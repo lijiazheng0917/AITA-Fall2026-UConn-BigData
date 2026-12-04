@@ -112,3 +112,34 @@ def parse_grades(files: list[tuple[str, bytes]], roster: dict[str, tuple[int, st
         unknown=sorted(unknown),
         messages=messages,
     )
+
+
+_SCORE_KEY = re.compile(r"\b(?:score|total|grade|points)\b", re.I)
+_OUT_OF = re.compile(r"(?:/|out of)\s*(\d+(?:\.\d+)?)", re.I)
+_SCORE_TEXT = re.compile(r"\b(?:score|total|grade)\b\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(?:/|out of)\s*(\d+(?:\.\d+)?)", re.I)
+
+
+def _number(text: str) -> float | None:
+    try:
+        return float(text.strip())
+    except ValueError:
+        return None
+
+
+def score_of(details: str) -> dict[str, float | None] | None:
+    """The overall score in a student's grading text, e.g. "Score / 100: 93" -> {"score": 93, "out_of": 100}.
+
+    The first "<score/total/grade> ...: <number>" field wins (summary rows come before item rows); plain
+    text such as "Score 18/20" works too. None when there's no score.
+    """
+    for line in (details or "").splitlines():
+        for field_text in line.lstrip("- ").split("; "):
+            key, sep, value = field_text.partition(": ")
+            number = _number(value) if sep else None
+            if number is not None and _SCORE_KEY.search(key):
+                out_of = _OUT_OF.search(key)
+                return {"score": number, "out_of": float(out_of.group(1)) if out_of else None}
+    m = _SCORE_TEXT.search(details or "")
+    if m:
+        return {"score": float(m.group(1)), "out_of": float(m.group(2))}
+    return None

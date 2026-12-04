@@ -13,7 +13,7 @@ from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
-from e2e_browser import BASE, PASSWORD, SHOTS, start_server, student_login  # noqa: E402
+from e2e_browser import BASE, PASSWORD, SHOTS, STUDENT_PASSWORD, start_server, student_login  # noqa: E402
 from test_assignments import PART1, PART2, gradebook_zip, make_docx  # noqa: E402
 
 
@@ -123,6 +123,25 @@ def main() -> int:
             expect(page.locator(".q-card").first).to_contain_text("x1 = [1]")
             expect(page.locator(".q-card").nth(1)).to_contain_text("will appear here")
             expect(page.locator(".q-card table")).to_be_visible()
+
+            # ---- her own page: homework and score, what she has spent, her password
+            page.click("#user-name")
+            expect(page.locator("#profile-view")).to_be_visible()
+            expect(page.locator("#profile-main h1")).to_have_text("Jane Doe")
+            hw_row = page.locator("#profile-main tr", has_text="Homework 3")
+            expect(hw_row).to_contain_text("18")
+            expect(page.locator("#profile-main")).to_contain_text("out of your TA's own pocket")
+            shot("24-student-page")
+            hw_row.locator("button").click()
+            expect(page.locator("#assignments-view")).to_be_visible()
+            expect(page.locator(".deck-item.active")).to_contain_text("Homework 3")
+            page.click("#user-name")
+            form = page.locator(".password-form")
+            form.locator("input").nth(0).fill(STUDENT_PASSWORD)
+            form.locator("input").nth(1).fill("new-e2e-pass-2")
+            form.locator("input").nth(2).fill("new-e2e-pass-2")
+            form.locator("button[type=submit]").click()
+            expect(page.locator(".password-form .ok-text")).to_contain_text("Password changed")
 
             # ---- Lilian didn't submit: handout only, no help
             page.click("#logout-btn")

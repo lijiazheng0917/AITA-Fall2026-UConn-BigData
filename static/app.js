@@ -89,34 +89,6 @@ async function submitStudentLogin(ev) {
   }
 }
 
-async function submitPasswordChange(ev) {
-  ev.preventDefault();
-  const error = $('#pw-error');
-  error.classList.add('hidden');
-  const next = $('#pw-new').value;
-  if (next !== $('#pw-confirm').value) {
-    error.textContent = 'The two new passwords don\'t match.';
-    error.classList.remove('hidden');
-    return;
-  }
-  try {
-    await api('/api/password/change', { method: 'POST', body: { current_password: $('#pw-current').value, new_password: next } });
-    $('#password-modal').classList.add('hidden');
-    toast('Password changed');
-  } catch (err) {
-    if (err.status === 401) return logoutToLogin();
-    error.textContent = err.message;
-    error.classList.remove('hidden');
-  }
-}
-
-function openPasswordChange() {
-  $('#password-form').reset();
-  $('#pw-error').classList.add('hidden');
-  $('#password-modal').classList.remove('hidden');
-  $('#pw-current').focus();
-}
-
 function showLogin(config) {
   $('#app-view').classList.add('hidden');
   $('#login-view').classList.remove('hidden');
@@ -162,15 +134,18 @@ function showApp() {
   $('#app-view').classList.remove('hidden');
   $('#course-title').textContent = me.course_name || '';
   document.title = `${me.course_name || ''} · AI TA`;
-  $('#user-name').textContent = me.role === 'staff' ? 'Course staff (testing, no budget)' : me.name;
+  const student = me.role === 'student';
+  $('#user-label').textContent = student ? me.name : 'Course staff (testing, no budget)';
+  $('#user-avatar').textContent = student ? initials(me.name) : '';
+  $('#user-avatar').classList.toggle('hidden', !student);
+  $('#user-name').disabled = !student;
   $('#admin-link').classList.toggle('hidden', me.role !== 'staff');
   $('#feedback-btn').classList.toggle('hidden', me.role !== 'student');
-  $('#password-btn').classList.toggle('hidden', me.role !== 'student');
   renderQuota();
   loadConversations();
   showWelcome();
   const view = (location.hash || '').slice(1);
-  if (['lectures', 'assignments', 'practice'].includes(view)) switchView(view);
+  if (['lectures', 'assignments', 'practice'].includes(view) || (view === 'profile' && student)) switchView(view);
 }
 
 function switchView(view) {
@@ -179,6 +154,7 @@ function switchView(view) {
   $('#lectures-view').classList.toggle('hidden', view !== 'lectures');
   $('#assignments-view').classList.toggle('hidden', view !== 'assignments');
   $('#practice-view').classList.toggle('hidden', view !== 'practice');
+  $('#profile-view').classList.toggle('hidden', view !== 'profile');
   $('#toggle-sidebar').classList.toggle('hidden', view !== 'chat');
   history.replaceState(null, '', view === 'chat' ? location.pathname : `#${view}`);
   if (view === 'practice' && !state.practiceStarted) {
@@ -191,10 +167,29 @@ function switchView(view) {
   }
   if (view === 'assignments' && !state.assignmentsStarted) {
     state.assignmentsStarted = true;
-    Assignments.start({ onQuota: applyQuota });
+    Assignments.start({ onQuota: applyQuota, openId: state.openAssignment });
   }
+  if (view === 'profile') Profile.show();
   if (view === 'chat') $('#chat-input').focus();
 }
+
+/** "JD" for "Jane Doe" (and "Doe, Jane"). */
+function initials(name) {
+  const words = String(name || '').replace(',', ' ').trim().split(/\s+/).filter(Boolean);
+  if (String(name).includes(',') && words.length > 1) words.push(words.shift());
+  return ((words[0] || '?')[0] + (words.length > 1 ? words[words.length - 1][0] : '')).toUpperCase();
+}
+
+/** Called from the student's page: show one homework in the Assignments tab. */
+window.openAssignment = function openAssignment(id) {
+  if (state.assignmentsStarted) {
+    switchView('assignments');
+    Assignments.open(id);
+  } else {
+    state.openAssignment = id;
+    switchView('assignments');
+  }
+};
 
 /** Called from the assignments view: load a handout or submission into the practice area. */
 window.openInPractice = function openInPractice(notebook) {
@@ -353,10 +348,7 @@ async function init() {
   $('#feedback-cancel').addEventListener('click', () => $('#feedback-modal').classList.add('hidden'));
   $('#feedback-modal').addEventListener('click', (ev) => { if (ev.target.id === 'feedback-modal') ev.target.classList.add('hidden'); });
   $('#feedback-form').addEventListener('submit', submitFeedback);
-  $('#password-btn').addEventListener('click', openPasswordChange);
-  $('#pw-cancel').addEventListener('click', () => $('#password-modal').classList.add('hidden'));
-  $('#password-modal').addEventListener('click', (ev) => { if (ev.target.id === 'password-modal') ev.target.classList.add('hidden'); });
-  $('#password-form').addEventListener('submit', submitPasswordChange);
+  $('#user-name').addEventListener('click', () => switchView('profile'));
 
   const input = $('#chat-input');
   input.addEventListener('input', () => autosize(input));
