@@ -61,7 +61,7 @@ For each graded section of the handout (keep its title and point value), start t
 ## What to review
 Two or three bullets naming the concepts or lecture topics to revisit.
 
-Rules: judge from the student's code and its outputs; if an output shows an error, say so. Don't copy code from the reference solution. Don't give a score. Stay under 600 words.{grading_rules}"""
+Rules: judge from the student's code and its outputs; if an output shows an error, say so. Don't copy code from the reference solution. Don't give a score. Put every heading on a line of its own, with a blank line after it. Stay under 600 words.{grading_rules}"""
 
 # When the staff's grades for the student are known, the feedback must agree with them.
 GRADED_RULES = """
@@ -95,6 +95,17 @@ Turn the feedback's points about specific cells into margin comments shown besid
 Only use points the feedback makes; skip general remarks that don't belong to one cell. Every ❌ or ⚠️ section of
 the feedback should get a comment. At most 8 comments.
 Reply with JSON only, no prose: {{"comments": [{{"cell": 30, "mark": "❌", "text": "..."}}]}}"""
+
+# The model occasionally leaves out the line break after a heading ("## SummaryStrong work on…"),
+# which turns the whole paragraph into the heading. Put the break back.
+RUN_ON_HEADING = re.compile(r"^(#{1,6}[ \t]*)(Summary|Section by section|What to review)(?=[A-Za-z0-9(\"\u201c'])",
+                            re.M | re.I)
+
+
+def tidy_markdown(text: str) -> str:
+    """Repair a heading that ran into the text under it."""
+    return RUN_ON_HEADING.sub(lambda m: f"{m.group(1)}{m.group(2)}\n\n", text).strip()
+
 
 ANNOTATION_MARKS = {"❌": "❌", "✖": "❌", "✗": "❌", "⚠️": "⚠️", "⚠": "⚠️", "💡": "💡"}
 
@@ -594,7 +605,7 @@ class Jobs:
                         text, usage = await llm.complete(s.model, messages, max_tokens=6000, reasoning_effort="medium")
                         if not text.strip():
                             raise RuntimeError("the model returned an empty answer")
-                        feedback = text.strip()
+                        feedback = tidy_markdown(text)
                         self._set(row["id"], "submissions", feedback=feedback, feedback_state="done", feedback_error=None,
                                   feedback_cost_usd=llm.cost_from_usage(usage, None), annotations=None)
                     except Exception as exc:
@@ -643,7 +654,7 @@ class Jobs:
                     text, usage = await llm.complete(s.model, messages, max_tokens=4000, reasoning_effort="medium")
                     if not text.strip():
                         raise RuntimeError("the model returned an empty answer")
-                    self._set(row["id"], "exam_questions", answer=text.strip(), answer_state="done", answer_error=None,
+                    self._set(row["id"], "exam_questions", answer=tidy_markdown(text), answer_state="done", answer_error=None,
                               answer_cost_usd=llm.cost_from_usage(usage, None))
                 except Exception as exc:
                     log.warning("answer for question %s failed: %s", row["id"], exc)

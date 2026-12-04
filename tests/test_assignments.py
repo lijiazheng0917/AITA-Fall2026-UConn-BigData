@@ -66,7 +66,7 @@ def fake_model(monkeypatch):
         prompt = messages[-1]["content"]
         seen.append(prompt)
         if "student's submitted notebook" in prompt:
-            return "## Summary\nGood work on the forest.\n## Section by section\n⚠️ Forest (10 points)\n- Use 100 trees.", {"cost": 0.001}
+            return "## SummaryGood work on the forest.\n\n## Section by section\n⚠️ Forest (10 points)\n- Use 100 trees.", {"cost": 0.001}
         if "margin comments" in prompt:          # the feedback's points placed beside the code (cell 2 is code)
             return '```json\n{"comments": [{"cell": 2, "mark": "⚠", "text": "Use 100 trees here."}]}\n```', {"cost": 0.0005}
         return "**Answer:** x1 = [1]\n**Explanation:** split at index 1.", {"cost": 0.0005}
@@ -162,7 +162,7 @@ def test_students_see_own_work_or_only_the_handout(client, fake_model):
     client.patch(f"/api/admin/assignments/{aid}", json={"released": True})
     login_student(client, "Jane Doe", "jdoe1")
     view = client.get(f"/api/assignments/{aid}").json()
-    assert view["parts"][0]["feedback"].startswith("## Summary")
+    assert view["parts"][0]["feedback"].startswith("## Summary\n\nGood work")      # the run-together heading is repaired
     # The feedback's points beside the code: cell numbers match the cells shown.
     assert view["parts"][0]["annotations"] == [{"n": 2, "mark": "⚠️", "text": "Use 100 trees here."}]
     assert [c["n"] for c in view["parts"][0]["cells"]] == [1, 2]
@@ -559,3 +559,14 @@ def test_margin_comments_are_checked():
              '{"cell": "x", "mark": "⚠️", "text": "no cell"}, {"cell": 31, "mark": "✗", "text": ""}]}\n```')
     assert parse_annotations(reply, {30, 31}) == [{"n": 30, "mark": "❌", "text": "X_test comes from the training set."}]
     assert parse_annotations("Sorry, I can't.", {1}) == [] and parse_annotations("{not json}", {1}) == []
+
+
+def test_a_heading_that_ran_into_the_text_is_repaired():
+    from app.assignments import tidy_markdown
+    assert tidy_markdown("## SummaryStrong work: you loaded the data.") == "## Summary\n\nStrong work: you loaded the data."
+    assert tidy_markdown("## Section by sectionYour first cell…") == "## Section by section\n\nYour first cell…"
+    assert tidy_markdown("## Summary\nAlready fine.") == "## Summary\nAlready fine."
+    for kept in ("### Use PCA to reduce dimensionality, preserving 95% of explained variance (10 points) — ✅",
+                 "### Randomized hyperparameter search with RandomizedSearchCV (20 points) ✅",
+                 "## Summary: a good attempt"):
+        assert tidy_markdown(kept) == kept
