@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
   <link rel="stylesheet" href="/static/vendor/highlight/github.min.css">
   <link rel="stylesheet" href="/static/vendor/codemirror/codemirror.css">
-  <link rel="stylesheet" href="/static/style.css?v=4">
+  <link rel="stylesheet" href="/static/style.css?v=5">
 </head>
 <body>
   <!-- ============ sign in ============ -->
@@ -93,13 +93,18 @@
         <div class="slide-stage"><img id="slide-img" alt=""></div>
         <div class="muted small slide-hint">Tip: use the ← and → keys to turn pages.</div>
       </main>
-      <aside class="slide-side">
+      <aside id="slide-side" class="slide-side">
+        <div id="side-resizer" class="col-resizer" role="separator" aria-orientation="vertical" title="Drag to make this panel wider or narrower (double-click to reset)"></div>
         <section class="side-notes">
           <h3>AI notes on this slide</h3>
           <div id="slide-notes" class="md slide-notes"></div>
         </section>
+        <div id="notes-resizer" class="row-resizer" role="separator" aria-orientation="horizontal" title="Drag to give the notes or the chat more room (double-click to reset)"></div>
         <section class="side-chat">
-          <h3>Ask about this slide</h3>
+          <div class="side-chat-head">
+            <h3>Ask about this slide</h3>
+            <button type="button" id="slide-new-chat" class="ghost small">New chat</button>
+          </div>
           <div id="slide-chat" class="slide-chat"></div>
           <form id="slide-chat-form" class="slide-chat-form">
             <textarea id="slide-chat-input" rows="3" maxlength="6000"></textarea>
@@ -166,7 +171,7 @@
   <script src="/static/vendor/codemirror/comment.js"></script>
   <script src="/static/common.js?v=2"></script>
   <script src="/static/practice.js?v=2"></script>
-  <script src="/static/lectures.js?v=3"></script>
+  <script src="/static/lectures.js?v=4"></script>
   <script src="/static/assignments.js?v=5"></script>
   <script src="/static/profile.js?v=3"></script>
   <script src="/static/app.js?v=4"></script>
