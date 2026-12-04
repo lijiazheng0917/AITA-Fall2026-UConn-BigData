@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <title>AI TA</title>
+  <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
+  <link rel="stylesheet" href="/static/vendor/highlight/github.min.css">
+  <link rel="stylesheet" href="/static/vendor/codemirror/codemirror.css">
+  <link rel="stylesheet" href="/static/style.css?v=2">
+</head>
+<body>
+  <!-- ============ sign in ============ -->
+  <div id="login-view" class="login-wrap hidden">
+    <div class="card login-card">
+      <h1>AI TA</h1>
+      <div class="muted" id="login-course"></div>
+      <div class="segmented" role="tablist">
+        <button type="button" id="role-student" class="active">Student</button>
+        <button type="button" id="role-staff">TA / Instructor</button>
+      </div>
+
+      <form id="student-form" autocomplete="on">
+        <label>Name<input id="login-name" name="name" autocomplete="name" required maxlength="100"></label>
+        <label>Student ID<input id="login-no" name="student_no" autocomplete="username" required maxlength="100"></label>
+        <button type="submit" class="primary">Sign in</button>
+        <p class="notice">Your questions are saved with your name. Course staff can read them to improve the course and prevent misuse, so please don't include personal information unrelated to the course. The AI can make mistakes; the instructor's announcements are authoritative for schedules and grading.</p>
+      </form>
+
+      <form id="staff-form" class="hidden">
+        <label>Password<input id="login-password" type="password" autocomplete="current-password" required maxlength="500"></label>
+        <button type="submit" class="primary">Open the admin page</button>
+        <p class="notice">TAs and instructors share one password. After signing in you can manage the roster and budgets, upload course materials, read feedback and conversations, and try the chat yourself.</p>
+      </form>
+      <p id="login-error" class="error hidden"></p>
+    </div>
+  </div>
+
+  <!-- ============ app ============ -->
+  <div id="app-view" class="app hidden">
+    <header class="topbar">
+      <button id="toggle-sidebar" class="icon-btn" title="Conversations" type="button">☰</button>
+      <div class="brand"><span id="course-title"></span> <span class="muted">· AI TA</span></div>
+      <nav class="tabs">
+        <button type="button" data-view="chat" class="active">Ask</button>
+        <button type="button" data-view="practice">Python practice</button>
+      </nav>
+      <div class="spacer"></div>
+      <div class="quota hidden" id="quota" title="Each question deducts its actual cost from your budget">
+        <div class="quota-text" id="quota-text"></div>
+        <div class="quota-bar"><div class="quota-fill" id="quota-fill"></div></div>
+      </div>
+      <a id="admin-link" class="hidden" href="/admin">Admin</a>
+      <button id="feedback-btn" type="button" class="ghost hidden">Feedback</button>
+      <div class="userbox"><span id="user-name"></span><button id="logout-btn" type="button" class="ghost small">Sign out</button></div>
+    </header>
+
+    <!-- chat -->
+    <div id="chat-view" class="chat-layout">
+      <aside id="sidebar" class="sidebar">
+        <button id="new-chat" type="button" class="primary block">+ New chat</button>
+        <div id="conv-list"></div>
+      </aside>
+      <main class="chat-main">
+        <section id="messages" class="messages"><div class="messages-inner" id="messages-inner"></div></section>
+        <div class="composer">
+          <form id="chat-form">
+            <textarea id="chat-input" rows="1" maxlength="6000" placeholder="Ask a question (Enter to send, Shift + Enter for a new line)"></textarea>
+            <button type="submit" id="send-btn" class="primary">Send</button>
+          </form>
+          <p class="disclaimer">The AI TA can make mistakes. Check important details against the course materials and the instructor's announcements.</p>
+        </div>
+      </main>
+    </div>
+
+    <!-- Python practice -->
+    <div id="practice-view" class="practice hidden">
+      <div class="practice-inner">
+        <div class="toolbar">
+          <button type="button" class="primary" id="py-run-all">▶ Run all</button>
+          <button type="button" id="py-add">+ Code cell</button>
+          <select id="py-notebooks" style="width:auto"><option value="">Open a course notebook…</option></select>
+          <button type="button" id="py-upload">Upload data file</button>
+          <input type="file" id="py-upload-input" multiple class="hidden">
+          <button type="button" id="py-download">Download .ipynb</button>
+          <button type="button" id="py-clear" class="ghost">Clear</button>
+          <button type="button" id="py-restart" class="ghost">Restart Python</button>
+          <span class="kernel-status"><span class="dot" id="py-dot"></span><span id="py-status">Python not started</span></span>
+        </div>
+        <div class="practice-tip">Code runs in your own browser and doesn't use your budget. numpy, pandas, matplotlib, seaborn, scipy, scikit-learn, sympy, statsmodels and networkx are available; the first import of a library takes a moment to download. Press Shift + Enter to run the current cell.</div>
+        <div id="cells"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ feedback ============ -->
+  <div id="feedback-modal" class="modal hidden">
+    <form id="feedback-form" class="card modal-card">
+      <h2>Feedback</h2>
+      <div class="muted small">Something awkward to use, a wrong answer, a feature you'd like? Let the course staff know.</div>
+      <textarea id="feedback-text" rows="6" maxlength="5000" required placeholder="Your feedback…"></textarea>
+      <label class="checkbox"><input type="checkbox" id="feedback-anon"> Submit anonymously (your name is not recorded)</label>
+      <div class="row-end">
+        <button type="button" id="feedback-cancel" class="ghost">Cancel</button>
+        <button type="submit" class="primary">Send</button>
+      </div>
+    </form>
+  </div>
+
+  <script src="/static/vendor/marked.umd.js"></script>
+  <script src="/static/vendor/purify.min.js"></script>
+  <script src="/static/vendor/katex/katex.min.js"></script>
+  <script src="/static/vendor/highlight/highlight.min.js"></script>
+  <script src="/static/vendor/codemirror/codemirror.js"></script>
+  <script src="/static/vendor/codemirror/python.js"></script>
+  <script src="/static/vendor/codemirror/matchbrackets.js"></script>
+  <script src="/static/vendor/codemirror/closebrackets.js"></script>
+  <script src="/static/vendor/codemirror/comment.js"></script>
+  <script src="/static/common.js?v=2"></script>
+  <script src="/static/practice.js?v=2"></script>
+  <script src="/static/app.js?v=2"></script>
+</body>
+</html>

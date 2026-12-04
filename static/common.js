@@ -1,0 +1,226 @@
+'use strict';
+/* Shared helpers for the student page and the admin page. */
+
+async function api(path, { method = 'GET', body, form } = {}) {
+  const opts = { method, headers: {}, credentials: 'same-origin' };
+  if (form) {
+    opts.body = form;
+  } else if (body !== undefined) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const resp = await fetch(path, opts);
+  const text = await resp.text();
+  let data = null;
+  if (text) {
+    try { data = JSON.parse(text); } catch { data = text; }
+  }
+  if (!resp.ok) {
+    const err = new Error(errorMessage(data, resp.status));
+    err.status = resp.status;
+    err.data = data;
+    throw err;
+  }
+  return data;
+}
+
+function errorMessage(data, status) {
+  if (data && typeof data === 'object') {
+    if (typeof data.detail === 'string') return data.detail;
+    if (Array.isArray(data.detail)) return 'Some input is invalid. Please check and try again.';
+  }
+  if (status === 413) return 'The file is too large.';
+  if (status >= 500) return `Server error (${status}). Please try again later.`;
+  return `Request failed (${status}).`;
+}
+
+function $(selector, root = document) { return root.querySelector(selector); }
+
+/** el('div', {class: 'x', onclick: fn}, 'text', childNode) — strings become text nodes (never HTML). */
+function el(tag, attrs = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attrs || {})) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key === 'class') node.className = value;
+    else if (key === 'dataset') Object.assign(node.dataset, value);
+    else if (key.startsWith('on') && typeof value === 'function') node.addEventListener(key.slice(2), value);
+    else if (value === true) node.setAttribute(key, '');
+    else node.setAttribute(key, String(value));
+  }
+  for (const child of children.flat()) {
+    if (child === undefined || child === null || child === false) continue;
+    node.append(child instanceof Node ? child : document.createTextNode(String(child)));
+  }
+  return node;
+}
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+let toastTimer = null;
+function toast(message, isError = false) {
+  let box = $('#toast');
+  if (!box) {
+    box = el('div', { id: 'toast', class: 'toast hidden' });
+    document.body.append(box);
+  }
+  box.textContent = message;
+  box.className = 'toast' + (isError ? ' error' : '');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => box.classList.add('hidden'), isError ? 5000 : 2500);
+}
+
+/** SQLite stores UTC as "YYYY-MM-DD HH:MM:SS". */
+function parseUtc(text) {
+  if (!text) return null;
+  return new Date(String(text).replace(' ', 'T') + 'Z');
+}
+
+function formatTime(text) {
+  const d = typeof text === 'number' ? new Date(text * 1000) : parseUtc(text);
+  if (!d || isNaN(d)) return '';
+  return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+function money(value, digits = 2) {
+  const v = Number(value) || 0;
+  if (v > 0 && v < 0.01 && digits === 2) return '<$0.01';
+  return '$' + v.toFixed(digits);
+}
+
+function formatSize(bytes) {
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + ' KB';
+  return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+}
+
+/* ---------------------------------------------------------- Markdown + math (sanitized) */
+
+if (window.DOMPurify) {
+  DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+    if (node.tagName === 'A') {
+      node.setAttribute('target', '_blank');
+      node.setAttribute('rel', 'noopener noreferrer');
+    }
+  });
+}
+
+function katexHtml(tex, display) {
+  try {
+    return katex.renderToString(tex, { displayMode: display, throwOnError: false });
+  } catch {
+    return escapeHtml(tex);
+  }
+}
+
+function protectMath(text, keep) {
+  return text
+    .replace(/\$\$([\s\S]+?)\$\$/g, (_, tex) => keep(katexHtml(tex, true)))
+    .replace(/\\\[([\s\S]+?)\\\]/g, (_, tex) => keep(katexHtml(tex, true)))
+    .replace(/\\\(([\s\S]+?)\\\)/g, (_, tex) => keep(katexHtml(tex, false)))
+    .replace(/(^|[^\\$])\$(?!\s)([^\n$]+?)(?<!\s)\$(?!\d)/g, (_, pre, tex) => pre + keep(katexHtml(tex, false)));
+}
+
+/** Markdown → sanitized HTML; LaTeX rendered with KaTeX, code blocks left alone. */
+function renderMarkdown(source) {
+  const stash = [];
+  const keep = (html) => { stash.push(html); return `MATHPH${stash.length - 1}XEND`; };
+  // Odd indexes are code (fenced blocks, possibly unclosed while streaming, and inline code).
+  const parts = String(source || '').split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/g);
+  for (let i = 0; i < parts.length; i += 2) parts[i] = protectMath(parts[i], keep);
+  const html = DOMPurify.sanitize(marked.parse(parts.join(''), { gfm: true, breaks: true }));
+  return html.replace(/MATHPH(\d+)XEND/g, (_, i) => stash[Number(i)] ?? '');
+}
+
+/** Syntax highlighting and copy buttons for code blocks (call once a message is complete). */
+function enhanceCode(container) {
+  container.querySelectorAll('pre > code').forEach((code) => {
+    if (window.hljs && !code.classList.contains('hljs')) {
+      try { hljs.highlightElement(code); } catch { /* unknown language */ }
+    }
+    const pre = code.parentElement;
+    if (!pre.querySelector('.copy-btn')) {
+      pre.append(el('button', {
+        class: 'copy-btn small ghost', type: 'button',
+        onclick: async (ev) => {
+          ev.stopPropagation();
+          try {
+            await navigator.clipboard.writeText(code.innerText);
+            toast('Copied');
+          } catch {
+            toast('Copy failed; please select and copy manually', true);
+          }
+        },
+      }, 'Copy'));
+    }
+  });
+}
+
+const CITE_RE = /\[(\d+(?:\s*[,，、]\s*\d+)*)\]/g;
+
+/** Turn "[2]" / "[1, 3]" in text (outside code and math) into clickable citation marks. */
+function linkCitations(container, sources, onClick) {
+  const valid = new Set(sources.map((s) => s.n));
+  const used = new Set();
+  const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      if (node.parentElement.closest('code, pre, .katex')) return NodeFilter.FILTER_REJECT;
+      CITE_RE.lastIndex = 0;
+      return CITE_RE.test(node.nodeValue) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+    },
+  });
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const node of nodes) {
+    const text = node.nodeValue;
+    const frag = document.createDocumentFragment();
+    let last = 0;
+    CITE_RE.lastIndex = 0;
+    let m;
+    while ((m = CITE_RE.exec(text))) {
+      const nums = m[1].split(/\s*[,，、]\s*/).map(Number);
+      if (!nums.every((n) => valid.has(n))) continue;
+      frag.append(text.slice(last, m.index));
+      for (const n of nums) {
+        used.add(n);
+        frag.append(el('sup', { class: 'cite', title: 'Show source', onclick: () => onClick(n) }, `[${n}]`));
+      }
+      last = m.index + m[0].length;
+    }
+    frag.append(text.slice(last));
+    node.replaceWith(frag);
+  }
+  return used;
+}
+
+/** The "Sources" list under an answer (only sources the answer actually cited). */
+function renderSources(sources, used) {
+  const cited = sources.filter((s) => used.has(s.n));
+  if (!cited.length) return null;
+  const box = el('div', { class: 'sources' }, el('div', { class: 'sources-title' }, 'Sources'));
+  for (const s of cited) {
+    box.append(el('details', { class: 'source', dataset: { n: s.n } },
+      el('summary', {}, `[${s.n}] ${s.source} · ${s.location}`),
+      el('div', { class: 'snippet' }, s.snippet)));
+  }
+  return box;
+}
+
+/** Full rendering of a finished assistant answer into `body`. */
+function renderAnswer(body, text, sources) {
+  body.innerHTML = renderMarkdown(text);
+  enhanceCode(body);
+  const box = body.parentElement;
+  box.querySelector('.sources')?.remove();
+  const used = linkCitations(body, sources || [], (n) => {
+    const item = box.querySelector(`.source[data-n="${n}"]`);
+    if (!item) return;
+    item.open = true;
+    item.classList.add('flash');
+    item.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    setTimeout(() => item.classList.remove('flash'), 1200);
+  });
+  const list = renderSources(sources || [], used);
+  if (list) body.after(list);
+}

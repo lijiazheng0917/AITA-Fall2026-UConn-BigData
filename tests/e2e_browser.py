@@ -1,0 +1,206 @@
+"""End-to-end check in a real browser (not run by pytest; needs `pip install playwright` and Chrome).
+
+    .venv/bin/python tests/e2e_browser.py
+
+Starts the app in demo mode on a temporary data dir, then clicks through: staff login, roster import,
+material upload, settings, staff test chat, student login, chat with citations, feedback, and the
+Python practice area (numpy, matplotlib, errors, "ask the TA", opening a course notebook).
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tests"))
+from test_backend import MARKDOWN, NOTEBOOK, make_pdf  # noqa: E402
+
+PORT = 8765
+BASE = f"http://127.0.0.1:{PORT}"
+SHOTS = Path(tempfile.gettempdir()) / "aita-e2e"
+PASSWORD = "e2e-staff-pass"
+
+
+def start_server(data_dir: Path) -> subprocess.Popen:
+    env = {**os.environ, "DATA_DIR": str(data_dir), "ADMIN_PASSWORD": PASSWORD, "OPENROUTER_API_KEY": ""}
+    proc = subprocess.Popen(
+        [str(ROOT / ".venv/bin/uvicorn"), "app.main:app", "--port", str(PORT)],
+        cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )
+    for _ in range(100):
+        try:
+            urllib.request.urlopen(f"{BASE}/api/config", timeout=1)
+            return proc
+        except Exception:
+            time.sleep(0.1)
+    proc.kill()
+    raise RuntimeError("server did not start:\n" + proc.stdout.read().decode())
+
+
+def main() -> int:
+    SHOTS.mkdir(exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="aita-e2e-"))
+    roster = work / "roster.csv"
+    roster.write_text("Last Name,First Name,Student ID,Budget\nDoe,Jane,2024001,1.5\nSmith,John,2024002,\n", encoding="utf-8")
+    (work / "syllabus.md").write_text(MARKDOWN, encoding="utf-8")
+    (work / "lecture02.ipynb").write_text(json.dumps(NOTEBOOK, ensure_ascii=False), encoding="utf-8")
+    (work / "lecture01.pdf").write_bytes(make_pdf(["Linear regression minimizes squared error"]))
+    (work / "data.csv").write_text("a,b\n1,2\n3,4\n", encoding="utf-8")
+
+    server = start_server(work / "data")
+    problems: list[str] = []
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(channel="chrome", headless=True)
+            page = browser.new_page(viewport={"width": 1280, "height": 860})
+            page.on("console", lambda m: problems.append(f"console {m.type}: {m.text}") if m.type in ("error", "warning") else None)
+            page.on("pageerror", lambda e: problems.append(f"page error: {e}"))
+            shot = lambda name: page.screenshot(path=str(SHOTS / f"{name}.png"), full_page=False)  # noqa: E731
+
+            # ---- staff login and admin
+            page.goto(BASE + "/")
+            expect(page.locator("#login-view")).to_be_visible()
+            shot("01-login")
+            page.click("#role-staff")
+            page.fill("#login-password", PASSWORD)
+            page.click("#staff-form button[type=submit]")
+            page.wait_for_url(BASE + "/admin")
+            expect(page.locator(".stat-grid")).to_be_visible()
+            shot("02-admin-overview")
+
+            page.click("#admin-tabs button[data-tab=students]")
+            page.set_input_files("input[type=file]", str(roster))
+            page.click("button:has-text('Import roster')")
+            expect(page.locator("table.data tbody tr")).to_have_count(2)
+            expect(page.locator(".warn")).to_contain_text("2 added")
+            shot("03-admin-students")
+
+            page.click("#admin-tabs button[data-tab=materials]")
+            page.set_input_files("input[type=file]", [str(work / n) for n in ("syllabus.md", "lecture02.ipynb", "lecture01.pdf")])
+            page.click("button:has-text('Upload')")
+            expect(page.locator("text=Index ready")).to_be_visible(timeout=15000)
+            expect(page.locator("table.data tbody tr")).to_have_count(3)
+            shot("04-admin-materials")
+
+            page.click("#admin-tabs button[data-tab=settings]")
+            course = page.locator("label:has-text('Course name') input")
+            course.fill("Intro to Machine Learning")
+            page.click("button:has-text('Save settings')")
+            expect(page.locator("#toast")).to_contain_text("Saved")
+            expect(page.locator("#course-title")).to_have_text("Intro to Machine Learning")
+            shot("05-admin-settings")
+
+            # ---- staff tries the chat (no budget)
+            page.click("text=Try the chat and practice area")
+            page.wait_for_url(BASE + "/")
+            expect(page.locator("#user-name")).to_contain_text("Course staff")
+            expect(page.locator("#quota")).to_be_hidden()
+            page.fill("#chat-input", "When is the midterm?")
+            page.keyboard.press("Enter")
+            expect(page.locator(".msg.assistant .md").last).to_contain_text("Demo mode", timeout=15000)
+
+            # ---- student
+            page.click("#logout-btn")
+            page.wait_for_url(BASE + "/")
+            page.fill("#login-name", "Jane Doe")
+            page.fill("#login-no", "2024001")
+            page.click("#student-form button[type=submit]")
+            expect(page.locator("#app-view")).to_be_visible()
+            expect(page.locator("#quota-text")).to_contain_text("$1.50 of $1.50")
+            expect(page.locator(".welcome")).to_be_visible()
+            page.fill("#chat-input", "Which week is the midterm exam?")
+            page.click("#send-btn")
+            answer = page.locator(".msg.assistant").last
+            expect(answer.locator("sup.cite").first).to_be_visible(timeout=15000)
+            answer.locator("sup.cite").first.click()
+            expect(answer.locator("details.source[open]")).to_have_count(1)
+            expect(page.locator(".conv-item")).to_have_count(1)
+            shot("06-student-chat")
+
+            page.click("#feedback-btn")
+            page.fill("#feedback-text", "Shorter answers would be nice")
+            page.check("#feedback-anon")
+            page.click("#feedback-form button[type=submit]")
+            expect(page.locator("#toast")).to_contain_text("Thanks")
+
+            # ---- Python practice
+            page.click(".tabs button[data-view=practice]")
+            expect(page.locator("#py-status")).to_have_text("Python is ready", timeout=120000)
+            first = page.locator(".cell").first
+            first.locator("button:has-text('Run')").click()
+            expect(first.locator(".out-text")).to_contain_text("array([ 0,  1,  4,  9, 16])", timeout=60000)
+
+            page.click("#py-add")
+            page.keyboard.type("import matplotlib.pyplot as plt\nplt.plot([1, 2, 3], [1, 4, 9])\nplt.title('demo')\nprint('plotted')")
+            page.keyboard.press("Shift+Enter")
+            plot_cell = page.locator(".cell").nth(1)
+            expect(plot_cell.locator("img.out-img")).to_be_visible(timeout=120000)
+            expect(plot_cell.locator(".out-text")).to_contain_text("plotted")
+
+            page.keyboard.type("import pandas as pd\nimport seaborn as sns\ndf = pd.DataFrame({'x': [1, 2], 'y': [3, 4]})\ndf")
+            page.keyboard.press("Shift+Enter")
+            df_cell = page.locator(".cell").nth(2)
+            expect(df_cell.locator(".out-html table")).to_be_visible(timeout=120000)
+
+            page.set_input_files("#py-upload-input", str(work / "data.csv"))
+            expect(page.locator("#toast")).to_contain_text("Uploaded data.csv", timeout=30000)
+            page.keyboard.type("print(pd.read_csv('data.csv').sum().tolist())\n1 / 0")
+            page.keyboard.press("Shift+Enter")
+            err_cell = page.locator(".cell").nth(3)
+            expect(err_cell.locator(".out-text")).to_contain_text("[4, 6]", timeout=30000)
+            expect(err_cell.locator(".out-error")).to_contain_text("ZeroDivisionError")
+            expect(err_cell.locator(".out-error")).to_contain_text("cell")
+            shot("07-practice")
+
+            err_cell.locator("button:has-text('Ask the AI TA')").click()
+            expect(page.locator("#chat-view")).to_be_visible()
+            value = page.input_value("#chat-input")
+            assert "1 / 0" in value and "ZeroDivisionError" in value, value
+
+            page.click(".tabs button[data-view=practice]")
+            page.on("dialog", lambda d: d.accept())
+            page.select_option("#py-notebooks", "lecture02.ipynb")
+            expect(page.locator(".md-cell")).to_contain_text("Data cleaning", timeout=10000)
+            expect(page.locator(".cell .CodeMirror").first).to_contain_text("pd.read_csv")
+            shot("08-practice-notebook")
+
+            # ---- admin sees the conversation and feedback
+            page.click("#logout-btn")
+            page.wait_for_url(BASE + "/")
+            page.click("#role-staff")
+            page.fill("#login-password", PASSWORD)
+            page.click("#staff-form button[type=submit]")
+            page.wait_for_url(BASE + "/admin")
+            page.click("#admin-tabs button[data-tab=conversations]")
+            expect(page.locator("table.data tbody tr")).to_have_count(2)
+            page.locator("table.data tbody tr", has_text="Jane Doe").click()
+            expect(page.locator(".log-msg.user")).to_contain_text("Which week is the midterm")
+            shot("09-admin-conversation")
+            page.click("#admin-tabs button[data-tab=feedback]")
+            expect(page.locator(".feedback-item")).to_contain_text("Anonymous")
+
+            # ---- narrow screen
+            page.set_viewport_size({"width": 390, "height": 800})
+            page.goto(BASE + "/")
+            shot("10-mobile-login")
+            browser.close()
+    finally:
+        server.terminate()
+        log = server.communicate(timeout=10)[0].decode(errors="replace")
+    server_errors = [line for line in log.splitlines() if "ERROR" in line or "Traceback" in line]
+    print("screenshots:", SHOTS)
+    print("browser problems:", json.dumps(problems, ensure_ascii=False, indent=1) if problems else "none")
+    print("server errors:", "\n".join(server_errors) if server_errors else "none")
+    return 1 if problems or server_errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

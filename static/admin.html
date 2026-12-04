@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <title>Admin · AI TA</title>
+  <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
+  <link rel="stylesheet" href="/static/vendor/highlight/github.min.css">
+  <link rel="stylesheet" href="/static/style.css?v=2">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand"><span id="course-title"></span> <span class="muted">· Admin</span></div>
+      <nav class="tabs" id="admin-tabs">
+        <button type="button" data-tab="overview" class="active">Overview</button>
+        <button type="button" data-tab="students">Students &amp; budgets</button>
+        <button type="button" data-tab="materials">Materials</button>
+        <button type="button" data-tab="feedback">Feedback</button>
+        <button type="button" data-tab="conversations">Conversations</button>
+        <button type="button" data-tab="settings">Settings</button>
+      </nav>
+      <div class="spacer"></div>
+      <a href="/">Try the chat and practice area</a>
+      <button type="button" id="logout-btn" class="ghost small">Sign out</button>
+    </header>
+    <main class="admin-main"><div class="admin-inner" id="admin-content"></div></main>
+  </div>
+  <script src="/static/vendor/marked.umd.js"></script>
+  <script src="/static/vendor/purify.min.js"></script>
+  <script src="/static/vendor/katex/katex.min.js"></script>
+  <script src="/static/vendor/highlight/highlight.min.js"></script>
+  <script src="/static/common.js?v=2"></script>
+  <script src="/static/admin.js?v=2"></script>
+</body>
+</html>

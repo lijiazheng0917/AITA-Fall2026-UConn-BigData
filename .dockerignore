@@ -1,0 +1,12 @@
+.venv
+data
+.env
+static/pyodide
+tests
+__pycache__
+*.pyc
+.pytest_cache
+.git
+deploy-secrets.txt
+docs
+.DS_Store

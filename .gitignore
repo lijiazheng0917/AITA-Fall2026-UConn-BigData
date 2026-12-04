@@ -1,0 +1,9 @@
+.venv/
+data/
+.env
+static/pyodide/
+__pycache__/
+*.pyc
+.pytest_cache/
+deploy-secrets.txt
+.DS_Store
