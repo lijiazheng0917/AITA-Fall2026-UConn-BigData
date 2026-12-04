@@ -27,7 +27,7 @@ from pydantic import BaseModel, Field
 from . import assignments, config, db, grades, llm, prompts, roster, security, slides
 from . import attachments as attachments_mod
 from . import settings as settings_mod
-from .ingest import display_outputs, notebook_cell_pieces, notebook_cells, notebook_model_text, notebook_title, notebook_view
+from .ingest import MAX_CHUNK_CHARS, display_outputs, notebook_cell_pieces, notebook_cells, notebook_model_text, notebook_title, notebook_view
 from .search import Hit, image_capable
 from .search import index_manager, material_files
 
@@ -421,6 +421,7 @@ async def list_conversations(request: Request):
     return [dict(r) for r in rows]
 
 
+SNIPPET_CHARS = MAX_CHUNK_CHARS      # an excerpt a student opens under an answer is a whole piece of the material
 PDF_PAGE = re.compile(r"page (\d+)\b")       # a PDF excerpt's location: "page 12", or "page 12 (2/3)"
 NOTEBOOK_CELL = re.compile(r"cells? (\d+)")    # a notebook excerpt's: "cell 5", or "cells 27–31 (Broadcasting)"
 
@@ -772,7 +773,7 @@ async def chat(body: ChatIn, request: Request):
             *({"type": "image_url", "image_url": {"url": url}} for url in attached.images),
         ]})
         sources = [
-            {"n": i, "source": h.source, "location": h.location, "snippet": h.text[:800], **({"link": h.link} if h.link else {})}
+            {"n": i, "source": h.source, "location": h.location, "snippet": h.text[:SNIPPET_CHARS], **({"link": h.link} if h.link else {})}
             for i, h in enumerate(hits, start=1)
         ]
     except BaseException:
