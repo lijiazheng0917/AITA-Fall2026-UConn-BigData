@@ -7,7 +7,7 @@ Screenshots are in [`docs/screenshots/`](docs/screenshots/).
 ## Features
 
 **For students**
-- **Sign in** with name + student ID, checked against your roster. Name matching ignores case, spacing and word order ("Doe, Jane" = "Jane Doe"), and middle names are optional.
+- **Sign in** with name + student ID. Only the ID is checked against your roster (case-insensitively); the name can be anything, such as a nickname. Anyone who knows a student's ID can sign in as that student, so prefer IDs that aren't public, or a code you assign.
 - **Ask**: the AI retrieves relevant excerpts from the course materials before answering. Citations like [1] open the original excerpt. For homework it gives hints, not full solutions (editable in the system prompt).
 - **Budget**: each student has a dollar budget, and every question deducts its actual cost as reported by OpenRouter. By default students don't see the amount and only get a "usage limit reached" message if they run out. You can turn on a remaining-budget display in Settings.
 - **Feedback**: a feedback form, with an option to submit anonymously.

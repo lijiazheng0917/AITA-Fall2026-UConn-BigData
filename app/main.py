@@ -249,10 +249,11 @@ async def student_login(body: StudentLoginIn, request: Request, response: Respon
     student_no = roster.normalize_no(body.student_no)
     with db.get_conn() as conn:
         student = conn.execute("SELECT * FROM students WHERE student_no = ?", (student_no,)).fetchone()
-    if not student or not roster.names_match(student["name"], body.name):
+    # Only the ID is checked against the roster. The name is free text: students may use a nickname.
+    if not student:
         security.student_login_limiter.record_failure(ip)
         label = settings_mod.load().id_label
-        raise HTTPException(401, f"Name or {label} doesn't match. Please check them; if they are correct, you may not be on the roster yet, so contact your TA.")
+        raise HTTPException(401, f"That {label} isn't on the class roster. Please check it; if it's correct, contact your TA.")
     if student["disabled"]:
         raise HTTPException(403, "Your account has been disabled by the course staff. Please contact your TA.")
     token = security.create_session("student", student["id"], timedelta(days=config.STUDENT_SESSION_DAYS))

@@ -171,15 +171,6 @@ def test_ingest_pdf_ipynb_markdown(tmp_path):
     assert extract_file(md).chunks[0].location == "section “Syllabus”"
 
 
-def test_names_match():
-    from app.roster import names_match
-    assert names_match("Doe, Jane", "Jane Doe")
-    assert names_match("Jane Doe", "jane  doe")
-    assert names_match("Jane Marie Doe", "Jane Doe")
-    assert names_match("Zhang San", "zhangsan")
-    assert names_match("张三", "张三")
-    assert not names_match("Jane Doe", "John Doe")
-    assert not names_match("Jane Doe", "Jane")
 
 
 def test_roster_formats():
@@ -285,7 +276,11 @@ def test_student_login_chat_and_history(client):
     assert client.get("/api/notebooks/..%2Fapp.db").status_code == 404
 
     client.post("/api/logout")
-    assert client.post("/api/login", json={"name": "John Smith", "student_no": "A2024001"}).status_code == 401
+    r = client.post("/api/login", json={"name": "JD", "student_no": "a2024001"})     # a nickname is fine
+    assert r.status_code == 200 and r.json()["name"] == "Doe, Jane"                  # the roster name is shown
+    client.post("/api/logout")
+    r = client.post("/api/login", json={"name": "Jane Doe", "student_no": "A2024009"})
+    assert r.status_code == 401 and "isn't on the class roster" in r.json()["detail"]
 
 
 def test_budget_exhausted_and_disabled(client):

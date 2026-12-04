@@ -1,4 +1,4 @@
-"""Read a class roster (CSV or Excel) into (name, student ID, budget) rows, and match names at sign-in."""
+"""Read a class roster (CSV or Excel) into (name, student ID, budget) rows."""
 from __future__ import annotations
 
 import csv
@@ -51,20 +51,6 @@ def normalize_name(value: Any) -> str:
 
 def name_tokens(value: Any) -> list[str]:
     return [t for t in re.split(r"[\s,.，、·]+", str(value or "").casefold()) if t]
-
-
-def names_match(roster_name: str, typed_name: str) -> bool:
-    """Lenient name check (the student ID must match exactly, so this is only a second factor).
-
-    Ignores case, spacing, punctuation and word order ("Smith, John" == "John Smith" == "john smith"),
-    and allows leaving out middle names ("John Smith" matches "John Michael Smith").
-    """
-    a, b = name_tokens(roster_name), name_tokens(typed_name)
-    if not a or not b:
-        return False
-    if "".join(a) == "".join(b) or sorted(a) == sorted(b):
-        return True
-    return len(b) >= 2 and set(b) <= set(a)
 
 
 def _normalize_header(cell: Any) -> str:

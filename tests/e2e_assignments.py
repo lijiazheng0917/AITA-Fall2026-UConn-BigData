@@ -129,7 +129,7 @@ def main() -> int:
             # ---- Lilian didn't submit: handout only, no help
             page.click("#logout-btn")
             page.wait_for_url(BASE + "/")
-            page.fill("#login-name", "Lilian Late")
+            page.fill("#login-name", "Lil")                     # any name works; only the NetID is checked
             page.fill("#login-no", "llate2")
             page.click("#student-form button[type=submit]")
             page.click(".tabs button[data-view=assignments]")
