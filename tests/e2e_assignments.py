@@ -130,7 +130,7 @@ def main() -> int:
             expect(page.locator("#profile-main h1")).to_have_text("Jane Doe")
             hw_row = page.locator("#profile-main tr", has_text="Homework 3")
             expect(hw_row).to_contain_text("18")
-            expect(page.locator("#profile-main")).to_contain_text("out of your TA's own pocket")
+            expect(page.locator("#profile-main")).to_contain_text("Your TA is paying for you. You're welcome!")
             shot("24-student-page")
             hw_row.locator("button").click()
             expect(page.locator("#assignments-view")).to_be_visible()

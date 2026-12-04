@@ -9,6 +9,7 @@ const Profile = (() => {
   }
 
   function dollars(v) {
+    if (!v) return '$0';
     return `$${v >= 1 ? v.toFixed(2) : v >= 0.01 ? v.toFixed(3) : v.toFixed(4)}`;
   }
 
@@ -46,19 +47,10 @@ const Profile = (() => {
   }
 
   function usage(p) {
-    const spent = p.spent_usd;
-    const coffee = spent / 3.5 * 100;      // a $3.50 coffee
-    const text = p.questions
-      ? [`You've asked ${p.questions} question${p.questions === 1 ? '' : 's'} so far, and every one of them is paid for `
-        + 'out of your TA\'s own pocket. 💸 '
-        + (spent > 0 ? `That's about ${coffee < 0.1 ? coffee.toFixed(3) : coffee.toFixed(1)}% of a coffee ☕, so ` : 'So ')
-        + 'you\'d better study hard and make it worth it! 😄']
-      : ['You haven\'t asked anything yet, so your TA\'s wallet is safe for now. 😌 ',
-        'Don\'t be shy, though: asking questions is what it\'s here for.'];
     return el('section', { class: 'card panel' },
-      el('h2', {}, 'What my questions have cost'),
-      el('div', { class: 'usage-figure' }, dollars(spent)),
-      el('p', { style: 'margin:0' }, ...text));
+      el('h2', {}, 'My spending'),
+      el('p', { style: 'margin:0' }, 'So far you\'ve spent ', el('strong', {}, dollars(p.spent_usd)),
+        '. Your TA is paying for you. You\'re welcome! 😄'));
   }
 
   function password(p) {
