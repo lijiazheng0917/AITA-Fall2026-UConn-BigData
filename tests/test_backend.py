@@ -395,6 +395,8 @@ def test_settings_roundtrip(client):
     assert r.status_code == 200
     assert r.json()["course_name"] == "Intro to Machine Learning"
     assert client.get("/api/config").json()["course_name"] == "Intro to Machine Learning"
+    client.put("/api/admin/settings", json={"id_label": "NetID"})
+    assert client.get("/api/config").json()["id_label"] == "NetID"
     assert client.put("/api/admin/settings", json={"reasoning_effort": "turbo"}).status_code == 400
     assert client.put("/api/admin/settings", json={"model": "   "}).status_code == 400
 

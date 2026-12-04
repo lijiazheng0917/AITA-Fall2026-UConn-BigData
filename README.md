@@ -43,7 +43,7 @@ An Excel (`.xlsx`) or CSV file whose first row is a header:
 | John Smith | 7654321 | |
 
 - Separate `First Name` / `Last Name` columns also work, and so does a Canvas gradebook export (it uses `Student` and `SIS User ID`).
-- "Student ID" is whatever students type to sign in: the school ID, a NetID, or a code you assign. A code you assign is the least sensitive option.
+- The ID is whatever students type to sign in: the school ID, a NetID, or a code you assign (a code you assign is the least sensitive). Rename the sign-in box, for example to "NetID", under Settings. IDs are matched case-insensitively.
 - `Budget` (USD) is optional. Students without one get the default budget from Settings.
 - Re-importing updates students by ID and never deletes anyone.
 

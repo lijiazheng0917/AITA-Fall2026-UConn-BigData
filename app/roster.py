@@ -34,7 +34,7 @@ class RosterParse:
 
 
 def normalize_no(value: Any) -> str:
-    """Student IDs: drop whitespace, upper-case letters, and undo Excel's '2024001.0'."""
+    """Student IDs / NetIDs: drop whitespace, lower-case letters, and undo Excel's '2024001.0'."""
     if value is None:
         return ""
     if isinstance(value, float) and value.is_integer():
@@ -42,7 +42,7 @@ def normalize_no(value: Any) -> str:
     text = re.sub(r"\s+", "", str(value))
     if re.fullmatch(r"\d+\.0+", text):
         text = text.split(".")[0]
-    return text.upper()
+    return text.lower()
 
 
 def normalize_name(value: Any) -> str:

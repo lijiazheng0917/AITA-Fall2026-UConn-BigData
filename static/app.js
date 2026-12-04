@@ -48,6 +48,7 @@ function showLogin(config) {
   $('#app-view').classList.add('hidden');
   $('#login-view').classList.remove('hidden');
   $('#login-course').textContent = config.course_name || '';
+  $('#login-no-label').textContent = config.id_label || 'Student ID';
   const params = new URLSearchParams(location.search);
   setRole(params.get('role') === 'staff' ? 'staff' : 'student');
 }

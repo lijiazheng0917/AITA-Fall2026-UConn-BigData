@@ -212,7 +212,7 @@ class StaffLoginIn(BaseModel):
 @app.get("/api/config")
 async def public_config():
     s = settings_mod.load()
-    return {"course_name": s.course_name, "staff_login_enabled": bool(config.ADMIN_PASSWORD)}
+    return {"course_name": s.course_name, "id_label": s.id_label, "staff_login_enabled": bool(config.ADMIN_PASSWORD)}
 
 
 @app.post("/api/login")
@@ -225,7 +225,8 @@ async def student_login(body: StudentLoginIn, request: Request, response: Respon
         student = conn.execute("SELECT * FROM students WHERE student_no = ?", (student_no,)).fetchone()
     if not student or not roster.names_match(student["name"], body.name):
         security.student_login_limiter.record_failure(ip)
-        raise HTTPException(401, "Name or student ID doesn't match. Please check them; if they are correct, you may not be on the roster yet, so contact your TA.")
+        label = settings_mod.load().id_label
+        raise HTTPException(401, f"Name or {label} doesn't match. Please check them; if they are correct, you may not be on the roster yet, so contact your TA.")
     if student["disabled"]:
         raise HTTPException(403, "Your account has been disabled by the course staff. Please contact your TA.")
     token = security.create_session("student", student["id"], timedelta(days=config.STUDENT_SESSION_DAYS))
@@ -612,7 +613,7 @@ async def admin_students(request: Request):
             "custom_budget": r["budget_usd"] is not None, "disabled": bool(r["disabled"]),
             "questions": r["questions"], "last_active": r["last_active"], **student_quota(r, s),
         })
-    return {"default_budget_usd": s.default_budget_usd, "students": students}
+    return {"default_budget_usd": s.default_budget_usd, "id_label": s.id_label, "students": students}
 
 
 @app.post("/api/admin/students/import")
@@ -656,10 +657,10 @@ async def admin_add_student(body: StudentIn, request: Request):
     require_staff(request)
     name, no = roster.normalize_name(body.name), roster.normalize_no(body.student_no)
     if not name or not no:
-        raise HTTPException(400, "Both name and student ID are required.")
+        raise HTTPException(400, "Both name and ID are required.")
     with db.get_conn() as conn:
         if conn.execute("SELECT 1 FROM students WHERE student_no = ?", (no,)).fetchone():
-            raise HTTPException(409, f"Student ID {no} is already on the roster.")
+            raise HTTPException(409, f"ID {no} is already on the roster.")
         conn.execute("INSERT INTO students(student_no, name, budget_usd) VALUES (?, ?, ?)",
                      (no, name, body.budget_usd))
     return {"ok": True}
@@ -851,6 +852,7 @@ async def admin_reindex(request: Request):
 
 class SettingsIn(BaseModel):
     course_name: str | None = Field(default=None, max_length=100)
+    id_label: str | None = Field(default=None, max_length=40)
     model: str | None = Field(default=None, max_length=200)
     reasoning_effort: str | None = None
     embedding_model: str | None = Field(default=None, max_length=200)
@@ -881,7 +883,7 @@ async def admin_put_settings(body: SettingsIn, request: Request):
     updates = body.model_dump(exclude_none=True)
     if "reasoning_effort" in updates and updates["reasoning_effort"] not in settings_mod.REASONING_CHOICES:
         raise HTTPException(400, "Invalid reasoning effort.")
-    for key in ("course_name", "model", "embedding_model", "system_prompt"):
+    for key in ("course_name", "id_label", "model", "embedding_model", "system_prompt"):
         if key in updates:
             updates[key] = str(updates[key]).strip()
     if updates.get("model") == "":

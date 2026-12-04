@@ -92,6 +92,7 @@ function downloadTemplate() {
 TAB_RENDERERS.students = async function renderStudents() {
   const data = await call('/api/admin/students');
   const defaultBudget = data.default_budget_usd;
+  const idLabel = data.id_label || 'Student ID';
 
   // --- import
   const fileInput = el('input', { type: 'file', accept: '.csv,.xlsx,.xlsm,.txt' });
@@ -113,8 +114,8 @@ TAB_RENDERERS.students = async function renderStudents() {
   });
   const importPanel = panel('Import roster',
     el('p', { class: 'muted small' },
-      `Excel (.xlsx) or CSV with a name column (or First Name + Last Name) and a student ID column; Canvas gradebook exports work too. `
-      + `The ID is whatever students will type to sign in: your school's student ID, a NetID, or a code you assign. `
+      `Excel (.xlsx) or CSV with a name column (or First Name + Last Name) and an ID column ("${idLabel}", "Student ID" or "NetID"); Canvas gradebook exports work too. `
+      + `The ID is what students type in the "${idLabel}" box to sign in. `
       + `An optional "Budget" column (USD) sets individual budgets; everyone else gets the default of ${money(defaultBudget)} (change it in Settings). `
       + `Importing again updates students by ID and never deletes anyone.`),
     el('div', { class: 'form-row' }, fileInput, importBtn, el('button', { type: 'button', class: 'ghost', onclick: downloadTemplate }, 'Download template')),
@@ -141,7 +142,7 @@ TAB_RENDERERS.students = async function renderStudents() {
 
   // --- add one
   const nameIn = el('input', { placeholder: 'Name' });
-  const noIn = el('input', { placeholder: 'Student ID' });
+  const noIn = el('input', { placeholder: idLabel });
   const budgetIn = el('input', { type: 'number', min: '0', step: '0.5', placeholder: `Blank = default ${money(defaultBudget)}` });
   const addBtn = el('button', { type: 'button', class: 'primary' }, 'Add');
   addBtn.addEventListener('click', async () => {
@@ -153,7 +154,7 @@ TAB_RENDERERS.students = async function renderStudents() {
     } catch (err) { toast(err.message, true); }
   });
   const addPanel = panel('Add one student', el('div', { class: 'form-row' },
-    el('label', {}, 'Name', nameIn), el('label', {}, 'Student ID', noIn), el('label', {}, 'Budget (USD)', budgetIn), addBtn));
+    el('label', {}, 'Name', nameIn), el('label', {}, idLabel, noIn), el('label', {}, 'Budget (USD)', budgetIn), addBtn));
 
   // --- table
   const search = el('input', { placeholder: 'Filter by name or ID', style: 'max-width:260px' });
@@ -203,7 +204,7 @@ TAB_RENDERERS.students = async function renderStudents() {
     search,
     data.students.length
       ? el('div', { class: 'table-wrap', style: 'margin-top:10px' }, el('table', { class: 'data' },
-        el('thead', {}, el('tr', {}, ['Name', 'Student ID', 'Questions', 'Spent', 'Budget (USD)', 'Left', 'Last active', 'Status', ''].map((h) => el('th', {}, h)))),
+        el('thead', {}, el('tr', {}, ['Name', idLabel, 'Questions', 'Spent', 'Budget (USD)', 'Left', 'Last active', 'Status', ''].map((h) => el('th', {}, h)))),
         tbody))
       : el('p', { class: 'muted' }, 'The roster is empty. Import one so students can sign in.'));
 
@@ -356,6 +357,7 @@ const EFFORT_LABELS = { '': 'Model default', low: 'Low (cheaper, fine for most q
 TAB_RENDERERS.settings = async function renderSettings() {
   const s = await call('/api/admin/settings');
   const courseIn = el('input', { value: s.course_name });
+  const idLabelIn = el('input', { value: s.id_label, placeholder: 'Student ID' });
   const modelIn = el('input', { value: s.model, list: 'model-options', spellcheck: 'false' });
   const modelHint = el('div', { class: 'muted small' });
   const effortIn = el('select', {}, s.reasoning_choices.map((c) => el('option', { value: c, selected: c === s.reasoning_effort }, EFFORT_LABELS[c] || c)));
@@ -395,7 +397,7 @@ TAB_RENDERERS.settings = async function renderSettings() {
     saveBtn.disabled = true;
     try {
       const r = await call('/api/admin/settings', { method: 'PUT', body: {
-        course_name: courseIn.value, model: modelIn.value, reasoning_effort: effortIn.value,
+        course_name: courseIn.value, id_label: idLabelIn.value, model: modelIn.value, reasoning_effort: effortIn.value,
         embedding_model: embedIn.value, default_budget_usd: parseFloat(budgetIn.value),
         max_output_tokens: parseInt(tokensIn.value, 10), system_prompt: promptIn.value,
       } });
@@ -412,6 +414,7 @@ TAB_RENDERERS.settings = async function renderSettings() {
   content().replaceChildren(panel('Settings', el('div', { class: 'form-grid' },
     !s.api_key_configured ? el('ul', { class: 'warn' }, el('li', {}, 'OPENROUTER_API_KEY is not set (set it in your hosting platform\'s environment variables), so the chat is in demo mode.')) : null,
     el('label', {}, 'Course name', courseIn),
+    el('label', {}, 'Name of the sign-in ID shown to students (for example "Student ID" or "NetID")', idLabelIn),
     el('label', {}, 'Model (an OpenRouter model ID; click the box to pick from the list)', modelIn, modelList), modelHint,
     el('label', {}, 'Reasoning effort (when the model supports it; higher is slower and costs more)', effortIn),
     el('label', {}, 'Embedding model for semantic search (leave empty for keyword search only; changing it rebuilds the index)', embedIn, embedList),

@@ -10,6 +10,7 @@ REASONING_CHOICES = ("", "low", "medium", "high")   # "" = the model's own defau
 
 DEFAULTS: dict[str, str] = {
     "course_name": "My Course",
+    "id_label": "Student ID",
     "model": "deepseek/deepseek-v4.1-flash-1017",
     "reasoning_effort": "low",
     "embedding_model": "qwen/qwen3-embedding-8b",
@@ -22,6 +23,7 @@ DEFAULTS: dict[str, str] = {
 @dataclass
 class Settings:
     course_name: str
+    id_label: str
     model: str
     reasoning_effort: str
     embedding_model: str
@@ -53,6 +55,7 @@ def load() -> Settings:
     effort = raw["reasoning_effort"].strip()
     return Settings(
         course_name=raw["course_name"].strip() or DEFAULTS["course_name"],
+        id_label=raw["id_label"].strip()[:40] or DEFAULTS["id_label"],
         model=raw["model"].strip() or DEFAULTS["model"],
         reasoning_effort=effort if effort in REASONING_CHOICES else DEFAULTS["reasoning_effort"],
         embedding_model=raw["embedding_model"].strip(),
