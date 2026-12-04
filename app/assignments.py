@@ -1,0 +1,377 @@
+"""Homework and exams.
+
+Homework: the TA uploads the handout notebook(s), optionally a reference solution, and the students'
+submissions (a HuskyCT / Blackboard "download assignment" zip, or single notebooks for one NetID).
+The model writes feedback on each submission. Students who submitted see their own notebook and,
+once released, the feedback; students who didn't submit see only the original handout.
+
+Exams: the TA uploads the exam (.docx / .md / .txt); it is split into numbered questions and the model
+writes an answer with an explanation for each, which the TA reviews before releasing.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import shutil
+import zipfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from . import config, db, llm
+from . import settings as settings_mod
+from .ingest import _join, docx_blocks, notebook_cells, notebook_model_text, split_questions
+
+log = logging.getLogger("aita.assignments")
+
+MAX_NOTEBOOK_BYTES = 50 * 1024 * 1024
+GRADEBOOK_NAME = re.compile(
+    r"_(?P<user>[A-Za-z0-9.\-]+)_attempt_(?P<ts>\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2})(?:_(?P<orig>.+))?$")
+
+FEEDBACK_SYSTEM = (
+    "You are a teaching assistant for the course {course}. You write clear, specific and encouraging feedback "
+    "on a student's homework. You never give or guess a numeric grade; official grades come from the course staff."
+)
+
+FEEDBACK_PROMPT = """Assignment: {title}{part_note}
+
+=== The assignment handout ===
+{handout}
+
+=== Reference solution from the instructor (for your judgment only) ===
+{solution}
+
+=== The student's submitted notebook ===
+{submission}
+
+---
+Write feedback for the student in Markdown, addressing them as "you":
+
+## Summary
+Two or three sentences on the overall quality of the work.
+
+## Section by section
+For each graded section of the handout (keep its title and point value), start the line with ✅ (done correctly), ⚠️ (partly right) or ❌ (missing or wrong), then give one to three short bullets: what is right, what is wrong or missing and why, and how to fix it (the key idea or a hint).
+
+## What to review
+Two or three bullets naming the concepts or lecture topics to revisit.
+
+Rules: judge from the student's code and its outputs; if an output shows an error, say so. Don't copy code from the reference solution. Don't give a score. Stay under 600 words."""
+
+EXAM_SYSTEM = (
+    "You are an expert teaching assistant for the course {course}. You write correct, concise model answers "
+    "with explanations that students can learn from."
+)
+
+EXAM_PROMPT = """This is question {qno} of the {title}:
+
+{question}
+
+Write in Markdown:
+**Answer:** the final answer (for questions about code, the exact output).
+**Explanation:** a short, step-by-step explanation a student can follow.
+Use code blocks and LaTeX ($...$) where they help. If the question is ambiguous, state your assumption. Stay under 300 words."""
+
+
+def adir(aid: int) -> Path:
+    return config.ASSIGNMENTS_DIR / str(aid)
+
+
+def stored_path(rel: str) -> Path:
+    base = config.ASSIGNMENTS_DIR.resolve()
+    path = (base / rel).resolve()
+    if not path.is_relative_to(base):
+        raise ValueError("bad path")
+    return path
+
+
+def load_notebook(rel: str) -> dict[str, Any]:
+    return json.loads(stored_path(rel).read_text(encoding="utf-8"))
+
+
+def safe_name(name: str) -> str:
+    name = Path(name or "").name
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", name).strip().lstrip(".")
+    return name[:120] or "file"
+
+
+def files(aid: int, role: str | None = None) -> list[Any]:
+    with db.get_conn() as conn:
+        if role:
+            return conn.execute("SELECT * FROM assignment_files WHERE assignment_id = ? AND role = ? ORDER BY name",
+                                (aid, role)).fetchall()
+        return conn.execute("SELECT * FROM assignment_files WHERE assignment_id = ? ORDER BY role, name", (aid,)).fetchall()
+
+
+# ---------------------------------------------------------------- matching notebooks to handout parts
+
+def _signature(nb: dict[str, Any]) -> set[str]:
+    sig = set()
+    for cell in notebook_cells(nb):
+        if cell.get("cell_type") == "markdown":
+            text = re.sub(r"\s+", " ", _join(cell.get("source"))).strip().lower()
+            if len(text) > 15:
+                sig.add(text[:160])
+    return sig
+
+
+def _handout_signatures(aid: int) -> list[tuple[str, set[str]]]:
+    out = []
+    for row in files(aid, "handout"):
+        if row["name"].lower().endswith(".ipynb"):
+            try:
+                out.append((row["name"], _signature(load_notebook(row["stored"]))))
+            except Exception:
+                out.append((row["name"], set()))
+    return out
+
+
+def classify(nb: dict[str, Any], filename: str, handouts: list[tuple[str, set[str]]]) -> str:
+    """Which handout a notebook answers: shared markdown text first, then digits in the file name."""
+    if not handouts:
+        return ""
+    if len(handouts) == 1:
+        return handouts[0][0]
+    sig = _signature(nb)
+    scores = sorted(((len(hsig & sig), name) for name, hsig in handouts), reverse=True)
+    if scores[0][0] > 0 and scores[0][0] > scores[1][0]:
+        return scores[0][1]
+    digits = re.sub(r"\D+", "", filename)
+    for name, _ in handouts:
+        key = re.sub(r"\D+", "", Path(name).stem)
+        if key and key in digits:
+            return name
+    return scores[0][1]
+
+
+# ---------------------------------------------------------------- importing submissions
+
+@dataclass
+class Candidate:
+    user: str
+    ts: str
+    name: str
+    data: bytes
+
+
+def candidates_from_zip(path: Path) -> tuple[list[Candidate], int]:
+    """Notebooks in a gradebook zip: 'Assignment 1_<netid>_attempt_<timestamp>_<file>.ipynb'."""
+    found: list[Candidate] = []
+    skipped = 0
+    with zipfile.ZipFile(path) as zf:
+        for info in zf.infolist():
+            base = info.filename.rsplit("/", 1)[-1]
+            if info.is_dir() or not base or base.startswith(".") or "__MACOSX" in info.filename:
+                continue
+            if not base.lower().endswith(".ipynb"):
+                if not base.lower().endswith(".txt"):
+                    skipped += 1
+                continue
+            if info.file_size > MAX_NOTEBOOK_BYTES:
+                skipped += 1
+                continue
+            found.append(candidate(base, zf.read(info)))
+    return found, skipped
+
+
+def candidate(filename: str, data: bytes, netid: str | None = None) -> Candidate:
+    m = GRADEBOOK_NAME.search(filename)
+    if m:
+        return Candidate((netid or m["user"]).lower(), m["ts"], m["orig"] or filename, data)
+    user = netid or re.split(r"[_.\s-]", filename, maxsplit=1)[0]
+    return Candidate(user.lower(), "", filename, data)
+
+
+def import_submissions(aid: int, cands: list[Candidate]) -> dict[str, Any]:
+    """Store the latest attempt per (student, part) and queue feedback. Unknown NetIDs are reported."""
+    with db.get_conn() as conn:
+        roster = {r["student_no"]: r["id"] for r in conn.execute("SELECT id, student_no FROM students")}
+    handouts = _handout_signatures(aid)
+    latest: dict[tuple[int, str], tuple[Candidate, dict]] = {}
+    unknown, bad = set(), []
+    for c in cands:
+        sid = roster.get(c.user)
+        if sid is None:
+            unknown.add(c.user)
+            continue
+        try:
+            nb = json.loads(c.data.decode("utf-8"))
+            if not isinstance(nb, dict):
+                raise ValueError
+        except Exception:
+            bad.append(c.name)
+            continue
+        key = (sid, classify(nb, c.name, handouts))
+        if key not in latest or c.ts >= latest[key][0].ts:
+            latest[key] = (c, nb)
+    imported = 0
+    with db.transaction() as conn:
+        for (sid, part), (c, _nb) in latest.items():
+            rel = f"{aid}/submissions/{sid}/{safe_name(part or 'submission.ipynb')}"
+            dest = stored_path(rel)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(c.data)
+            submitted = None
+            if c.ts:
+                d, t = c.ts[:10], c.ts[11:].replace("-", ":")
+                submitted = f"{d} {t}"
+            conn.execute(
+                """INSERT INTO submissions(assignment_id, student_id, part, original_name, stored, submitted_at)
+                   VALUES (?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(assignment_id, student_id, part) DO UPDATE SET
+                     original_name = excluded.original_name, stored = excluded.stored, submitted_at = excluded.submitted_at,
+                     feedback = NULL, feedback_state = 'pending', feedback_error = NULL""",
+                (aid, sid, part, c.name, rel, submitted),
+            )
+            imported += 1
+    return {"imported": imported, "students": len({sid for sid, _ in latest}),
+            "unknown_netids": sorted(unknown), "unreadable": bad}
+
+
+def set_exam_questions(aid: int, path: Path) -> int:
+    """Split an exam document into questions (replacing any previous ones)."""
+    if path.suffix.lower() == ".docx":
+        blocks = docx_blocks(path)
+    else:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        blocks = [b.strip() for b in re.split(r"\n\s*\n", text) if b.strip()]
+    questions = split_questions(blocks)
+    with db.transaction() as conn:
+        conn.execute("DELETE FROM exam_questions WHERE assignment_id = ?", (aid,))
+        for qno, text in questions:
+            conn.execute("INSERT OR REPLACE INTO exam_questions(assignment_id, qno, question) VALUES (?, ?, ?)",
+                         (aid, qno, text))
+    return len(questions)
+
+
+# ---------------------------------------------------------------- the model's work
+
+def _texts_by_part(aid: int, role: str, handouts: list[tuple[str, set[str]]]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for row in files(aid, role):
+        if not row["name"].lower().endswith(".ipynb"):
+            continue
+        try:
+            nb = load_notebook(row["stored"])
+        except Exception:
+            continue
+        part = row["name"] if role == "handout" else classify(nb, row["name"], handouts)
+        out[part] = notebook_model_text(nb, limit=40000)
+    return out
+
+
+class Jobs:
+    """Background generation of feedback (homework) and answers (exams), one task per assignment."""
+
+    def __init__(self) -> None:
+        self.tasks: dict[int, asyncio.Task] = {}
+
+    def running(self, aid: int) -> bool:
+        task = self.tasks.get(aid)
+        return task is not None and not task.done()
+
+    def start(self, aid: int, redo: bool = False) -> bool:
+        if self.running(aid):
+            return False
+        self.tasks[aid] = asyncio.create_task(self._run(aid, redo))
+        return True
+
+    async def _run(self, aid: int, redo: bool) -> None:
+        try:
+            with db.get_conn() as conn:
+                a = conn.execute("SELECT * FROM assignments WHERE id = ?", (aid,)).fetchone()
+            if a is None:
+                return
+            if a["kind"] == "homework":
+                await self._feedback(a, redo)
+            else:
+                await self._answers(a, redo)
+        except Exception:
+            log.exception("generation for assignment %s failed", aid)
+
+    async def _feedback(self, a: Any, redo: bool) -> None:
+        s = settings_mod.load()
+        handouts = _handout_signatures(a["id"])
+        handout_text = _texts_by_part(a["id"], "handout", handouts)
+        solution_text = _texts_by_part(a["id"], "solution", handouts)
+        states = ("pending", "error", "done") if redo else ("pending", "error")
+        with db.get_conn() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM submissions WHERE assignment_id = ? AND feedback_state IN ({','.join('?' * len(states))})",
+                (a["id"], *states)).fetchall()
+        sem = asyncio.Semaphore(4)
+
+        async def one(row: Any) -> None:
+            async with sem:
+                self._set(row["id"], "submissions", feedback_state="running")
+                try:
+                    student_nb = load_notebook(row["stored"])
+                    part = row["part"]
+                    prompt = FEEDBACK_PROMPT.format(
+                        title=a["title"], part_note=f" ({part})" if part and len(handout_text) > 1 else "",
+                        handout=handout_text.get(part) or next(iter(handout_text.values()), "(not provided)"),
+                        solution=solution_text.get(part) or "(none provided; judge correctness yourself)",
+                        submission=notebook_model_text(student_nb, limit=60000),
+                    )
+                    messages = [{"role": "system", "content": FEEDBACK_SYSTEM.format(course=s.course_name)},
+                                {"role": "user", "content": prompt}]
+                    text, usage = await llm.complete(s.model, messages, max_tokens=6000, reasoning_effort="medium")
+                    if not text.strip():
+                        raise RuntimeError("the model returned an empty answer")
+                    self._set(row["id"], "submissions", feedback=text.strip(), feedback_state="done", feedback_error=None,
+                              feedback_cost_usd=llm.cost_from_usage(usage, None))
+                except Exception as exc:
+                    log.warning("feedback for submission %s failed: %s", row["id"], exc)
+                    self._set(row["id"], "submissions", feedback_state="error", feedback_error=str(exc)[:300])
+
+        await asyncio.gather(*(one(r) for r in rows))
+
+    async def _answers(self, a: Any, redo: bool) -> None:
+        s = settings_mod.load()
+        states = ("pending", "error", "done") if redo else ("pending", "error")
+        with db.get_conn() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM exam_questions WHERE assignment_id = ? AND answer_state IN ({','.join('?' * len(states))})",
+                (a["id"], *states)).fetchall()
+        sem = asyncio.Semaphore(4)
+
+        async def one(row: Any) -> None:
+            async with sem:
+                self._set(row["id"], "exam_questions", answer_state="running")
+                try:
+                    messages = [
+                        {"role": "system", "content": EXAM_SYSTEM.format(course=s.course_name)},
+                        {"role": "user", "content": EXAM_PROMPT.format(qno=row["qno"], title=a["title"], question=row["question"])},
+                    ]
+                    text, usage = await llm.complete(s.model, messages, max_tokens=4000, reasoning_effort="medium")
+                    if not text.strip():
+                        raise RuntimeError("the model returned an empty answer")
+                    self._set(row["id"], "exam_questions", answer=text.strip(), answer_state="done", answer_error=None,
+                              answer_cost_usd=llm.cost_from_usage(usage, None))
+                except Exception as exc:
+                    log.warning("answer for question %s failed: %s", row["id"], exc)
+                    self._set(row["id"], "exam_questions", answer_state="error", answer_error=str(exc)[:300])
+
+        await asyncio.gather(*(one(r) for r in rows))
+
+    @staticmethod
+    def _set(row_id: int, table: str, **values: Any) -> None:
+        cols = ", ".join(f"{k} = ?" for k in values)
+        with db.get_conn() as conn:
+            conn.execute(f"UPDATE {table} SET {cols} WHERE id = ?", (*values.values(), row_id))
+
+
+jobs = Jobs()
+
+
+def reset_interrupted() -> None:
+    """Work that was running when the server stopped goes back to the queue."""
+    with db.get_conn() as conn:
+        conn.execute("UPDATE submissions SET feedback_state = 'pending' WHERE feedback_state = 'running'")
+        conn.execute("UPDATE exam_questions SET answer_state = 'pending' WHERE answer_state = 'running'")
+
+
+def delete_files_of(aid: int) -> None:
+    shutil.rmtree(adir(aid), ignore_errors=True)

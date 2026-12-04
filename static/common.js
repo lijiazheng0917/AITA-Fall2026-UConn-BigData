@@ -323,3 +323,58 @@ async function askInto(container, payload, { scroller = null, onSettled = () => 
     onSettled();
   }
 }
+
+/* ---------------------------------------------------------- notebooks, read-only */
+
+/** One notebook output: kind is text | stderr | error | html | markdown | png | jpeg. */
+function outputNode(kind, data) {
+  if (kind === 'html') {
+    const box = el('div', { class: 'out-html md' });
+    box.innerHTML = DOMPurify.sanitize(data);
+    return box;
+  }
+  if (kind === 'markdown') {
+    const box = el('div', { class: 'md' });
+    box.innerHTML = renderMarkdown(data);
+    return box;
+  }
+  if (kind === 'png' || kind === 'jpeg') {
+    return el('img', { class: 'out-img', alt: 'figure', src: `data:image/${kind};base64,${data}` });
+  }
+  if (kind === 'error') return el('pre', { class: 'out-error' }, data);
+  return el('pre', { class: kind === 'stderr' ? 'out-text out-stderr' : 'out-text' }, data);
+}
+
+/** Render notebook cells [{type, source, outputs}] without editors. */
+function renderCells(container, cells) {
+  container.replaceChildren();
+  for (const c of cells || []) {
+    if (c.type === 'markdown') {
+      const md = el('div', { class: 'md nb-md' });
+      md.innerHTML = renderMarkdown(c.source);
+      container.append(md);
+      continue;
+    }
+    const block = el('div', { class: 'nb-cell' });
+    if (c.source.trim()) {
+      const code = el('code', { class: 'language-python' }, c.source);
+      if (window.hljs) { try { hljs.highlightElement(code); } catch { /* ignore */ } }
+      block.append(el('pre', { class: 'nb-code' }, code));
+    } else {
+      block.append(el('div', { class: 'nb-empty' }, 'Empty code cell'));
+    }
+    if ((c.outputs || []).length) {
+      const outs = el('div', { class: 'nb-outputs' });
+      for (const o of c.outputs) outs.append(outputNode(o.kind, o.data));
+      block.append(outs);
+    }
+    container.append(block);
+  }
+}
+
+/** Timestamps already in local time (e.g. HuskyCT submission times): show as-is, no timezone shift. */
+function formatLocal(text) {
+  const d = text ? new Date(String(text).replace(' ', 'T')) : null;
+  if (!d || isNaN(d)) return '';
+  return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}

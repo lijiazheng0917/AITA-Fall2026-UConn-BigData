@@ -105,23 +105,8 @@ const Practice = (() => {
     cell.outputs.append(node);
   }
 
-  /** A rich output node: kind is text | stderr | error | html | markdown | png | jpeg. */
   function richNode(kind, data) {
-    if (kind === 'html') {
-      const box = el('div', { class: 'out-html md' });
-      box.innerHTML = DOMPurify.sanitize(data);
-      return box;
-    }
-    if (kind === 'markdown') {
-      const box = el('div', { class: 'md' });
-      box.innerHTML = renderMarkdown(data);
-      return box;
-    }
-    if (kind === 'png' || kind === 'jpeg') {
-      return el('img', { class: 'out-img', alt: 'figure', src: `data:image/${kind};base64,${data}` });
-    }
-    if (kind === 'error') return el('pre', { class: 'out-error' }, data);
-    return el('pre', { class: kind === 'stderr' ? 'out-text out-stderr' : 'out-text' }, data);
+    return outputNode(kind, data);   // shared with the read-only notebook views
   }
 
   function appendStream(cell, name, text) {
@@ -402,6 +387,23 @@ const Practice = (() => {
     }
   }
 
+  /** Load a notebook from elsewhere on the site (an assignment handout or submission), with its data files. */
+  async function openNotebookData({ title, cells: list, dataFiles = [] }) {
+    const hasWork = cells.some((c) => c.type === 'code' && c.cm.getValue().trim() && c.cm.getValue() !== STARTER);
+    if (hasWork && !confirm(`Opening "${title}" replaces what's in the practice area. Continue?\n(Use "Download .ipynb" first to keep your work.)`)) return;
+    setCells(list);
+    showBanner([]);
+    $('#practice-view').scrollTop = 0;
+    for (const f of dataFiles) {
+      try {
+        const data = await (await fetch(f.url, { credentials: 'same-origin' })).arrayBuffer();
+        uploaded.set(f.name, data);
+        if (worker) sendFile(f.name, data);
+      } catch { toast(`Couldn't load the data file ${f.name}`, true); }
+    }
+    toast(`Opened ${title}. Run the cells with Shift + Enter.`);
+  }
+
   // ---------------------------------------------------------------- public
 
   function start(options = {}) {
@@ -427,5 +429,5 @@ const Practice = (() => {
     startWorker();
   }
 
-  return { start };
+  return { start, openNotebookData };
 })();

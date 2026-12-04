@@ -19,14 +19,15 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, AsyncIterator, Literal
 
-from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import config, db, llm, prompts, roster, security, slides
+from . import assignments, config, db, llm, prompts, roster, security, slides
 from . import settings as settings_mod
-from .ingest import notebook_cells, notebook_title
+from .ingest import display_outputs, notebook_cells, notebook_model_text, notebook_title, notebook_view
+from .search import Hit
 from .search import index_manager, material_files
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -87,6 +88,7 @@ class SecurityHeadersMiddleware:
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init_db()
+    assignments.reset_interrupted()
     index_manager.load()
     if index_manager.needs_build():
         index_manager.request_rebuild()
@@ -348,10 +350,17 @@ class Focus(BaseModel):
     page: int = Field(ge=1, le=100000)
 
 
+class AssignmentFocus(BaseModel):
+    id: int
+    part: str | None = Field(default=None, max_length=200)
+    qno: int | None = None
+
+
 class ChatIn(BaseModel):
     conversation_id: int | None = None
     message: str = Field(min_length=1, max_length=config.MAX_QUESTION_CHARS)
-    focus: Focus | None = None          # "ask about this slide": the page the student is viewing
+    focus: Focus | None = None                  # "ask about this slide": the page the student is viewing
+    assignment: AssignmentFocus | None = None   # questions about a submission's feedback or an exam
 
 
 ACTIVE: set[str] = set()                   # actors with an answer in progress
@@ -476,6 +485,7 @@ async def chat(body: ChatIn, request: Request):
         raise HTTPException(402, "You've reached your usage limit. Please contact your TA if you need more.")
     if actor.lock_key in ACTIVE:
         raise HTTPException(429, "Your previous question is still being answered. Please wait.")
+    pinned, pin_note, pin_title = _assignment_context(actor, body.assignment) if body.assignment else ([], "", "")
     ACTIVE.add(actor.lock_key)
     try:
         where, args = _conversation_filter(actor)
@@ -495,6 +505,8 @@ async def chat(body: ChatIn, request: Request):
                 title = question
                 if body.focus:
                     title = f"{Path(body.focus.source).stem} p.{body.focus.page}: {question}"
+                elif pin_title:
+                    title = f"{pin_title}: {question}"
                 conv_id = conn.execute(
                     "INSERT INTO conversations(student_id, is_staff, title) VALUES (?, ?, ?)",
                     (actor.student["id"] if actor.student is not None else None,
@@ -512,8 +524,9 @@ async def chat(body: ChatIn, request: Request):
             query = previous_questions[-1][-500:] + "\n" + question   # short follow-up: keep the topic
         focus_hits = index_manager.index.page_hits(body.focus.source, body.focus.page)[:2] if body.focus else []
         exclude = {(h.source, h.location) for h in focus_hits}
-        hits = focus_hits + await index_manager.search(query, config.RETRIEVAL_TOP_K - len(focus_hits), exclude)
-        asked = question
+        hits = pinned + focus_hits + await index_manager.search(
+            query, max(2, config.RETRIEVAL_TOP_K - len(focus_hits) - len(pinned)), exclude)
+        asked = f"{pin_note}\n{question}" if pin_note else question
         if body.focus:
             where_note = ", shown as excerpt [1]" if focus_hits else ""
             asked = f"(The student is looking at page {body.focus.page} of {body.focus.source}{where_note}.)\n{question}"
@@ -607,29 +620,6 @@ def _folder(rel: str) -> str:
     return rel.rsplit("/", 1)[0] if "/" in rel else ""
 
 
-def _display_outputs(cell: dict[str, Any]) -> list[dict[str, Any]]:
-    """A notebook cell's saved outputs, in the shape the practice area renders."""
-    def join(v: Any) -> str:
-        return "".join(v) if isinstance(v, list) else str(v or "")
-    outs: list[dict[str, Any]] = []
-    for o in cell.get("outputs") or []:
-        kind = o.get("output_type")
-        if kind == "stream":
-            outs.append({"kind": "stderr" if o.get("name") == "stderr" else "text", "data": join(o.get("text"))[:20000]})
-        elif kind in ("execute_result", "display_data"):
-            d = o.get("data") or {}
-            if "image/png" in d:
-                outs.append({"kind": "png", "data": join(d["image/png"]).replace("\n", "")})
-            elif "image/jpeg" in d:
-                outs.append({"kind": "jpeg", "data": join(d["image/jpeg"]).replace("\n", "")})
-            elif "text/html" in d:
-                outs.append({"kind": "html", "data": join(d["text/html"])[:200000]})
-            elif "text/plain" in d:
-                outs.append({"kind": "text", "data": join(d["text/plain"])[:20000]})
-        elif kind == "error":
-            outs.append({"kind": "error", "data": f"{o.get('ename', 'Error')}: {o.get('evalue', '')}"})
-    return outs
-
 
 @app.get("/api/notebooks")
 async def list_notebooks(request: Request):
@@ -690,10 +680,377 @@ async def get_notebook(name: str, request: Request):
         source = "".join(source) if isinstance(source, list) else str(source)
         item: dict[str, Any] = {"type": kind, "source": source}
         if kind == "code":
-            item["outputs"] = _display_outputs(cell)
+            item["outputs"] = display_outputs(cell)
         cells.append(item)
     rel = path.relative_to(config.MATERIALS_DIR.resolve()).as_posix()
     return {"name": rel, "title": notebook_title(nb, path.stem), "cells": cells, "unsupported": _unsupported(nb)}
+
+
+# ======================================================================= assignments (students)
+
+def _assignment_row(aid: int) -> sqlite3.Row:
+    with db.get_conn() as conn:
+        a = conn.execute("SELECT * FROM assignments WHERE id = ?", (aid,)).fetchone()
+    if a is None:
+        raise HTTPException(404, "Assignment not found.")
+    return a
+
+
+def _visible_assignment(actor: Actor, aid: int) -> sqlite3.Row:
+    a = _assignment_row(aid)
+    if actor.student is not None and not a["visible"]:
+        raise HTTPException(404, "Assignment not found.")
+    return a
+
+
+def _handout_views(aid: int) -> list[dict[str, Any]]:
+    out = []
+    for f in assignments.files(aid, "handout"):
+        if f["name"].lower().endswith(".ipynb"):
+            try:
+                out.append({"name": f["name"], "cells": notebook_view(assignments.load_notebook(f["stored"]))})
+            except Exception:
+                out.append({"name": f["name"], "cells": []})
+    return out
+
+
+def _data_files(aid: int) -> list[dict[str, Any]]:
+    return [{"name": f["name"], "url": f"/api/assignments/{aid}/data/{f['id']}"} for f in assignments.files(aid, "data")]
+
+
+def _assignment_context(actor: Actor, focus: AssignmentFocus) -> tuple[list[Hit], str, str]:
+    """Pinned excerpts for a question about an assignment, enforcing who may ask what."""
+    a = _visible_assignment(actor, focus.id)
+    with db.get_conn() as conn:
+        if a["kind"] == "exam":
+            if actor.student is not None and not a["released"]:
+                raise HTTPException(403, "The answers for this exam haven't been released yet.")
+            qs = conn.execute("SELECT * FROM exam_questions WHERE assignment_id = ? ORDER BY qno", (a["id"],)).fetchall()
+            if focus.qno is not None:
+                qs = [q for q in qs if q["qno"] == focus.qno]
+            hits = []
+            for q in qs[:3]:
+                hits.append(Hit(f"{a['title']} — Q{q['qno']}", "question", q["question"], 1.0))
+                if q["answer"]:
+                    hits.append(Hit(f"{a['title']} — Q{q['qno']}", "model answer", q["answer"], 1.0))
+            note = (f"(The student is asking about the {a['title']}, which is over. The question and its model answer are the "
+                    "first excerpts; explain freely.)")
+            return hits, note, a["title"]
+        if actor.student is None:      # course staff testing
+            hits = [Hit(f"{a['title']} — handout", f["name"], notebook_model_text(assignments.load_notebook(f["stored"]), limit=8000), 1.0)
+                    for f in assignments.files(a["id"], "handout") if f["name"].lower().endswith(".ipynb")][:2]
+            return hits, f"(A member of the course staff is asking about {a['title']}.)", a["title"]
+        subs = conn.execute("SELECT * FROM submissions WHERE assignment_id = ? AND student_id = ? ORDER BY part",
+                            (a["id"], actor.student["id"])).fetchall()
+    if not subs:
+        raise HTTPException(403, "You can ask about this assignment here after you've submitted it.")
+    if not a["released"]:
+        raise HTTPException(403, "Feedback for this assignment hasn't been released yet.")
+    if focus.part:
+        subs = [x for x in subs if x["part"] == focus.part] or subs
+    hits = []
+    for sub in subs[:2]:
+        hits.append(Hit(f"{a['title']} — your submission", sub["part"] or "notebook",
+                        notebook_model_text(assignments.load_notebook(sub["stored"]), limit=8000), 1.0))
+        if sub["feedback"]:
+            hits.append(Hit(f"{a['title']} — AI feedback", sub["part"] or "notebook", sub["feedback"], 1.0))
+    note = (f"(The student is asking about their own submitted work for {a['title']} and the feedback on it, shown as the "
+            "first excerpts. The assignment is closed and they have submitted, so you may explain the correct approach in full.)")
+    return hits, note, a["title"]
+
+
+@app.get("/api/assignments")
+async def list_assignments(request: Request):
+    actor = current_actor(request)
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM assignments " + ("" if actor.student is None else "WHERE visible = 1 ") + "ORDER BY position, id"
+        ).fetchall()
+        mine = set()
+        if actor.student is not None:
+            mine = {r["assignment_id"] for r in conn.execute(
+                "SELECT DISTINCT assignment_id FROM submissions WHERE student_id = ?", (actor.student["id"],))}
+    return [{"id": a["id"], "title": a["title"], "kind": a["kind"], "released": bool(a["released"]),
+             "visible": bool(a["visible"]), "submitted": a["id"] in mine} for a in rows]
+
+
+@app.get("/api/assignments/{aid}")
+async def get_assignment(aid: int, request: Request):
+    actor = current_actor(request)
+    a = _visible_assignment(actor, aid)
+    base = {"id": a["id"], "title": a["title"], "kind": a["kind"], "released": bool(a["released"]),
+            "data_files": _data_files(aid)}
+    with db.get_conn() as conn:
+        if a["kind"] == "exam":
+            show = bool(a["released"]) or actor.student is None
+            qs = conn.execute("SELECT * FROM exam_questions WHERE assignment_id = ? ORDER BY qno", (aid,)).fetchall()
+            return {**base, "mode": "exam", "questions": [
+                {"qno": q["qno"], "question": q["question"],
+                 "answer": q["answer"] if show and q["answer_state"] == "done" else None} for q in qs]}
+        subs = [] if actor.student is None else conn.execute(
+            "SELECT * FROM submissions WHERE assignment_id = ? AND student_id = ? ORDER BY part",
+            (aid, actor.student["id"])).fetchall()
+    if not subs:
+        return {**base, "mode": "handout", "handouts": _handout_views(aid), "staff": actor.student is None}
+    parts = []
+    for sub in subs:
+        try:
+            cells = notebook_view(assignments.load_notebook(sub["stored"]))
+        except Exception:
+            cells = []
+        released = bool(a["released"]) and sub["feedback_state"] == "done"
+        parts.append({"part": sub["part"], "original_name": sub["original_name"], "submitted_at": sub["submitted_at"],
+                      "cells": cells, "feedback": sub["feedback"] if released else None})
+    return {**base, "mode": "submission", "parts": parts}
+
+
+@app.get("/api/assignments/{aid}/data/{fid}")
+async def assignment_data_file(aid: int, fid: int, request: Request):
+    actor = current_actor(request)
+    _visible_assignment(actor, aid)
+    row = next((f for f in assignments.files(aid, "data") if f["id"] == fid), None)
+    if row is None:
+        raise HTTPException(404, "File not found.")
+    return FileResponse(assignments.stored_path(row["stored"]), filename=row["name"])
+
+
+# ======================================================================= assignments (admin)
+
+class AssignmentIn(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    kind: Literal["homework", "exam"]
+
+
+class AssignmentPatch(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=120)
+    visible: bool | None = None
+    released: bool | None = None
+    position: int | None = None
+
+
+class TextIn(BaseModel):
+    text: str = Field(max_length=50000)
+
+
+def _assignment_summary(conn: sqlite3.Connection, a: sqlite3.Row) -> dict[str, Any]:
+    fl = [{"id": f["id"], "role": f["role"], "name": f["name"]} for f in conn.execute(
+        "SELECT * FROM assignment_files WHERE assignment_id = ? ORDER BY role, name", (a["id"],))]
+    if a["kind"] == "homework":
+        table, state_col, cost_col = "submissions", "feedback_state", "feedback_cost_usd"
+    else:
+        table, state_col, cost_col = "exam_questions", "answer_state", "answer_cost_usd"
+    counts = {r[0]: r[1] for r in conn.execute(
+        f"SELECT {state_col}, COUNT(*) FROM {table} WHERE assignment_id = ? GROUP BY {state_col}", (a["id"],))}
+    cost = conn.execute(f"SELECT COALESCE(SUM({cost_col}), 0) FROM {table} WHERE assignment_id = ?", (a["id"],)).fetchone()[0]
+    out = {"id": a["id"], "title": a["title"], "kind": a["kind"], "visible": bool(a["visible"]),
+           "released": bool(a["released"]), "position": a["position"], "files": fl,
+           "counts": {k: counts.get(k, 0) for k in ("pending", "running", "done", "error")},
+           "cost_usd": cost, "generating": assignments.jobs.running(a["id"])}
+    if a["kind"] == "homework":
+        out["submitted_students"] = conn.execute(
+            "SELECT COUNT(DISTINCT student_id) FROM submissions WHERE assignment_id = ?", (a["id"],)).fetchone()[0]
+        out["roster"] = conn.execute("SELECT COUNT(*) FROM students").fetchone()[0]
+    return out
+
+
+@app.get("/api/admin/assignments")
+async def admin_assignments(request: Request):
+    require_staff(request)
+    with db.get_conn() as conn:
+        rows = conn.execute("SELECT * FROM assignments ORDER BY position, id").fetchall()
+        return [_assignment_summary(conn, a) for a in rows]
+
+
+@app.post("/api/admin/assignments")
+async def admin_create_assignment(body: AssignmentIn, request: Request):
+    require_staff(request)
+    with db.get_conn() as conn:
+        pos = conn.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM assignments").fetchone()[0]
+        aid = conn.execute("INSERT INTO assignments(title, kind, position) VALUES (?, ?, ?)",
+                           (body.title.strip(), body.kind, pos)).lastrowid
+        return _assignment_summary(conn, conn.execute("SELECT * FROM assignments WHERE id = ?", (aid,)).fetchone())
+
+
+@app.patch("/api/admin/assignments/{aid}")
+async def admin_update_assignment(aid: int, body: AssignmentPatch, request: Request):
+    require_staff(request)
+    _assignment_row(aid)
+    updates = body.model_dump(exclude_none=True)
+    if "title" in updates:
+        updates["title"] = updates["title"].strip()
+    for key in ("visible", "released"):
+        if key in updates:
+            updates[key] = 1 if updates[key] else 0
+    with db.get_conn() as conn:
+        if updates:
+            conn.execute(f"UPDATE assignments SET {', '.join(f'{k} = ?' for k in updates)} WHERE id = ?",
+                         (*updates.values(), aid))
+        return _assignment_summary(conn, conn.execute("SELECT * FROM assignments WHERE id = ?", (aid,)).fetchone())
+
+
+@app.delete("/api/admin/assignments/{aid}")
+async def admin_delete_assignment(aid: int, request: Request):
+    require_staff(request)
+    _assignment_row(aid)
+    with db.get_conn() as conn:
+        conn.execute("DELETE FROM assignments WHERE id = ?", (aid,))
+    assignments.delete_files_of(aid)
+    return {"ok": True}
+
+
+@app.post("/api/admin/assignments/{aid}/files")
+async def admin_assignment_files(aid: int, request: Request, role: str = Form(...), files: list[UploadFile] = File(...)):
+    require_staff(request)
+    a = _assignment_row(aid)
+    if role not in ("handout", "solution", "data"):
+        raise HTTPException(400, "Unknown file role.")
+    saved, questions = [], None
+    for upload in files:
+        name = assignments.safe_name(upload.filename or "")
+        rel = f"{aid}/{role}/{name}"
+        dest = assignments.stored_path(rel)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if not await _receive(upload, dest, config.MAX_UPLOAD_BYTES):
+            raise HTTPException(400, f"{upload.filename}: larger than 100 MB")
+        with db.get_conn() as conn:
+            conn.execute("INSERT INTO assignment_files(assignment_id, role, name, stored) VALUES (?, ?, ?, ?) "
+                         "ON CONFLICT(assignment_id, role, name) DO UPDATE SET stored = excluded.stored",
+                         (aid, role, name, rel))
+        saved.append(name)
+        if a["kind"] == "exam" and role == "handout" and dest.suffix.lower() in (".docx", ".md", ".txt"):
+            try:
+                questions = await asyncio.to_thread(assignments.set_exam_questions, aid, dest)
+            except Exception as exc:
+                raise HTTPException(400, f"Couldn't read the exam questions from {name}: {exc}")
+    return {"saved": saved, "questions": questions}
+
+
+@app.delete("/api/admin/assignments/{aid}/files/{fid}")
+async def admin_delete_assignment_file(aid: int, fid: int, request: Request):
+    require_staff(request)
+    row = next((f for f in assignments.files(aid) if f["id"] == fid), None)
+    if row is None:
+        raise HTTPException(404, "File not found.")
+    assignments.stored_path(row["stored"]).unlink(missing_ok=True)
+    with db.get_conn() as conn:
+        conn.execute("DELETE FROM assignment_files WHERE id = ?", (fid,))
+    return {"ok": True}
+
+
+@app.post("/api/admin/assignments/{aid}/submissions")
+async def admin_import_submissions(aid: int, request: Request, files: list[UploadFile] = File(...),
+                                   netid: str = Form(default="")):
+    require_staff(request)
+    if _assignment_row(aid)["kind"] != "homework":
+        raise HTTPException(400, "Submissions belong to homework, not exams.")
+    netid = roster.normalize_no(netid) or None
+    cands, skipped = [], 0
+    for upload in files:
+        name = assignments.safe_name(upload.filename or "")
+        if name.lower().endswith(".zip"):
+            tmp = config.DATA_DIR / f"submissions-{secrets.token_hex(8)}.zip"
+            if not await _receive(upload, tmp, config.MAX_ZIP_TOTAL_BYTES):
+                raise HTTPException(400, f"{upload.filename}: larger than 500 MB")
+            try:
+                found, skip = await asyncio.to_thread(assignments.candidates_from_zip, tmp)
+            except zipfile.BadZipFile:
+                raise HTTPException(400, f"{upload.filename} isn't a valid zip file.")
+            finally:
+                tmp.unlink(missing_ok=True)
+            if netid:
+                found = [assignments.Candidate(netid, c.ts, c.name, c.data) for c in found]
+            cands += found
+            skipped += skip
+        elif name.lower().endswith(".ipynb"):
+            data = await upload.read()
+            cands.append(assignments.candidate(name, data, netid))
+        else:
+            skipped += 1
+    result = await asyncio.to_thread(assignments.import_submissions, aid, cands)
+    return {**result, "skipped_files": skipped}
+
+
+@app.get("/api/admin/assignments/{aid}/submissions")
+async def admin_list_submissions(aid: int, request: Request):
+    require_staff(request)
+    _assignment_row(aid)
+    with db.get_conn() as conn:
+        subs = conn.execute(
+            "SELECT x.id, x.part, x.original_name, x.submitted_at, x.feedback_state, x.feedback_error, x.feedback_cost_usd, "
+            "s.name, s.student_no FROM submissions x JOIN students s ON s.id = x.student_id "
+            "WHERE x.assignment_id = ? ORDER BY s.name, x.part", (aid,)).fetchall()
+        missing = conn.execute(
+            "SELECT name, student_no FROM students WHERE id NOT IN "
+            "(SELECT student_id FROM submissions WHERE assignment_id = ?) ORDER BY name", (aid,)).fetchall()
+    return {"submissions": [dict(r) for r in subs], "missing": [dict(r) for r in missing]}
+
+
+@app.get("/api/admin/submissions/{sub_id}")
+async def admin_get_submission(sub_id: int, request: Request):
+    require_staff(request)
+    with db.get_conn() as conn:
+        row = conn.execute("SELECT x.*, s.name, s.student_no FROM submissions x JOIN students s ON s.id = x.student_id "
+                           "WHERE x.id = ?", (sub_id,)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Submission not found.")
+    return {"id": row["id"], "name": row["name"], "student_no": row["student_no"], "part": row["part"],
+            "original_name": row["original_name"], "submitted_at": row["submitted_at"],
+            "feedback": row["feedback"], "feedback_state": row["feedback_state"], "feedback_error": row["feedback_error"],
+            "cells": notebook_view(assignments.load_notebook(row["stored"]))}
+
+
+@app.put("/api/admin/submissions/{sub_id}/feedback")
+async def admin_edit_feedback(sub_id: int, body: TextIn, request: Request):
+    require_staff(request)
+    with db.get_conn() as conn:
+        cur = conn.execute("UPDATE submissions SET feedback = ?, feedback_state = 'done', feedback_error = NULL WHERE id = ?",
+                           (body.text.strip(), sub_id))
+    if cur.rowcount == 0:
+        raise HTTPException(404, "Submission not found.")
+    return {"ok": True}
+
+
+@app.delete("/api/admin/submissions/{sub_id}")
+async def admin_delete_submission(sub_id: int, request: Request):
+    require_staff(request)
+    with db.get_conn() as conn:
+        row = conn.execute("SELECT stored FROM submissions WHERE id = ?", (sub_id,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "Submission not found.")
+        conn.execute("DELETE FROM submissions WHERE id = ?", (sub_id,))
+    assignments.stored_path(row["stored"]).unlink(missing_ok=True)
+    return {"ok": True}
+
+
+@app.post("/api/admin/assignments/{aid}/generate")
+async def admin_generate(aid: int, request: Request, redo: bool = False):
+    require_staff(request)
+    _assignment_row(aid)
+    if not config.OPENROUTER_API_KEY:
+        raise HTTPException(400, "Set OPENROUTER_API_KEY first; the AI writes the feedback and answers.")
+    started = assignments.jobs.start(aid, redo=redo)
+    return {"started": started, "already_running": not started}
+
+
+@app.get("/api/admin/assignments/{aid}/questions")
+async def admin_questions(aid: int, request: Request):
+    require_staff(request)
+    _assignment_row(aid)
+    with db.get_conn() as conn:
+        rows = conn.execute("SELECT * FROM exam_questions WHERE assignment_id = ? ORDER BY qno", (aid,)).fetchall()
+    return [{"id": r["id"], "qno": r["qno"], "question": r["question"], "answer": r["answer"],
+             "answer_state": r["answer_state"], "answer_error": r["answer_error"]} for r in rows]
+
+
+@app.put("/api/admin/questions/{qid}")
+async def admin_edit_answer(qid: int, body: TextIn, request: Request):
+    require_staff(request)
+    with db.get_conn() as conn:
+        cur = conn.execute("UPDATE exam_questions SET answer = ?, answer_state = 'done', answer_error = NULL WHERE id = ?",
+                           (body.text.strip(), qid))
+    if cur.rowcount == 0:
+        raise HTTPException(404, "Question not found.")
+    return {"ok": True}
 
 
 # ======================================================================= admin: overview & students

@@ -31,6 +31,7 @@ DATA_DIR = Path(os.environ.get("DATA_DIR") or (BASE_DIR / "data")).resolve()
 MATERIALS_DIR = DATA_DIR / "materials"
 INDEX_DIR = DATA_DIR / "index"
 SLIDES_DIR = DATA_DIR / "slides"
+ASSIGNMENTS_DIR = DATA_DIR / "assignments"
 DB_PATH = DATA_DIR / "app.db"
 STATIC_DIR = BASE_DIR / "static"
 
@@ -50,5 +51,5 @@ ALLOWED_MATERIAL_SUFFIXES = {".pdf", ".ipynb", ".md", ".txt"}
 
 
 def ensure_dirs() -> None:
-    for d in (DATA_DIR, MATERIALS_DIR, INDEX_DIR, SLIDES_DIR):
+    for d in (DATA_DIR, MATERIALS_DIR, INDEX_DIR, SLIDES_DIR, ASSIGNMENTS_DIR):
         d.mkdir(parents=True, exist_ok=True)

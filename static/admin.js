@@ -278,6 +278,233 @@ TAB_RENDERERS.materials = async function renderMaterials() {
   }
 };
 
+// ================================================================== assignments (homework & exams)
+
+const asgState = { openId: null, importNotes: [], viewing: null };
+
+function asgProgress(x) {
+  const c = x.counts;
+  const left = c.pending + c.running;
+  if (x.kind === 'homework') {
+    return `${x.submitted_students}/${x.roster} submitted · feedback: ${c.done} written`
+      + (left ? `, ${left} to go` : '') + (c.error ? `, ${c.error} failed` : '');
+  }
+  const total = c.done + left + c.error;
+  return total ? `${c.done}/${total} answers written` + (c.error ? `, ${c.error} failed` : '') : 'no questions yet';
+}
+
+async function patchAssignment(id, body, message) {
+  try {
+    await call(`/api/admin/assignments/${id}`, { method: 'PATCH', body });
+    if (message) toast(message);
+    await TAB_RENDERERS.assignments();
+  } catch (err) { toast(err.message, true); }
+}
+
+TAB_RENDERERS.assignments = async function renderAssignments() {
+  const items = await call('/api/admin/assignments');
+  const titleIn = el('input', { placeholder: 'e.g. Homework 1, or Midterm' });
+  const kindIn = el('select', { style: 'width:auto' }, el('option', { value: 'homework' }, 'Homework'), el('option', { value: 'exam' }, 'Exam'));
+  const createBtn = el('button', { type: 'button', class: 'primary', onclick: async () => {
+    if (!titleIn.value.trim()) return toast('Give it a title', true);
+    try {
+      const r = await call('/api/admin/assignments', { method: 'POST', body: { title: titleIn.value, kind: kindIn.value } });
+      asgState.openId = r.id;
+      await TAB_RENDERERS.assignments();
+    } catch (err) { toast(err.message, true); }
+  } }, 'Create');
+
+  const rows = items.map((x) => {
+    const visible = el('input', { type: 'checkbox', checked: x.visible });
+    visible.addEventListener('change', () => patchAssignment(x.id, { visible: visible.checked },
+      visible.checked ? `${x.title} is now visible to students` : `${x.title} is hidden from students`));
+    const released = el('input', { type: 'checkbox', checked: x.released });
+    released.addEventListener('change', () => {
+      const what = x.kind === 'homework' ? 'AI feedback to the students who submitted' : 'the answers to all students';
+      if (released.checked && !confirm(`Release ${what}? Make sure you've reviewed it first.`)) { released.checked = false; return; }
+      patchAssignment(x.id, { released: released.checked }, released.checked ? 'Released' : 'Hidden again');
+    });
+    return el('tr', {},
+      el('td', {}, x.title),
+      el('td', {}, x.kind === 'homework' ? 'Homework' : 'Exam'),
+      el('td', {}, el('label', { class: 'checkbox' }, visible, 'visible')),
+      el('td', {}, el('label', { class: 'checkbox' }, released, x.kind === 'homework' ? 'feedback released' : 'answers released')),
+      el('td', { class: 'small' }, asgProgress(x), x.generating ? el('span', { class: 'badge blue', style: 'margin-left:6px' }, 'writing…') : null),
+      el('td', {}, money(x.cost_usd, 4)),
+      el('td', {}, el('button', { type: 'button', class: 'small', onclick: () => { asgState.openId = x.id; asgState.viewing = null; TAB_RENDERERS.assignments(); } }, 'Manage')));
+  });
+
+  const listPanel = panel('Homework & exams',
+    el('p', { class: 'muted small' },
+      'Homework: students who submitted see their own notebook and, once you release it, AI feedback on it, and can ask follow-up questions. '
+      + 'Students who didn\'t submit see only the original handout, with no hints. '
+      + 'Exams: the AI writes an answer for every question; students see the answers once you release them. '
+      + 'Everything starts hidden. Review the AI\'s work before you release it.'),
+    el('div', { class: 'form-row' }, el('label', {}, 'Title', titleIn), el('label', {}, 'Type', kindIn), createBtn),
+    rows.length ? el('div', { class: 'table-wrap', style: 'margin-top:12px' }, el('table', { class: 'data' },
+      el('thead', {}, el('tr', {}, ['Title', 'Type', 'Students', 'Release', 'Progress', 'AI cost', ''].map((h) => el('th', {}, h)))),
+      el('tbody', {}, rows))) : el('p', { class: 'muted' }, 'Nothing yet.'));
+
+  const panels = [listPanel];
+  const open = items.find((x) => x.id === asgState.openId);
+  if (open) panels.push(...(await assignmentDetail(open)));
+  content().replaceChildren(...panels);
+  if (items.some((x) => x.generating)) {
+    pollTimer = setTimeout(() => { if (currentTab === 'assignments' && !asgState.viewing) TAB_RENDERERS.assignments().catch(() => {}); }, 3000);
+  }
+};
+
+async function assignmentDetail(x) {
+  const panels = [];
+  // ---- files
+  const roleIn = el('select', { style: 'width:auto' },
+    x.kind === 'homework'
+      ? [el('option', { value: 'handout' }, 'Original handout (.ipynb)'), el('option', { value: 'solution' }, 'Reference solution (.ipynb, never shown to students)'), el('option', { value: 'data' }, 'Data file used by the notebook')]
+      : [el('option', { value: 'handout' }, 'Exam document (.docx, .md or .txt)')]);
+  const fileIn = el('input', { type: 'file', multiple: true });
+  const uploadBtn = el('button', { type: 'button', class: 'primary', onclick: async () => {
+    if (!fileIn.files.length) return toast('Choose files first', true);
+    const form = new FormData();
+    form.append('role', roleIn.value);
+    for (const f of fileIn.files) form.append('files', f);
+    try {
+      const r = await call(`/api/admin/assignments/${x.id}/files`, { method: 'POST', form });
+      toast(r.questions !== null && r.questions !== undefined ? `Found ${r.questions} questions` : `Uploaded ${r.saved.length} file(s)`);
+      await TAB_RENDERERS.assignments();
+    } catch (err) { toast(err.message, true); }
+  } }, 'Upload');
+  const roleNames = { handout: x.kind === 'homework' ? 'Handout' : 'Exam', solution: 'Reference solution', data: 'Data file' };
+  const fileRows = x.files.map((f) => el('li', {}, `${roleNames[f.role]}: ${f.name} `,
+    el('button', { type: 'button', class: 'small ghost danger', onclick: async () => {
+      if (!confirm(`Delete ${f.name}?`)) return;
+      try { await call(`/api/admin/assignments/${x.id}/files/${f.id}`, { method: 'DELETE' }); await TAB_RENDERERS.assignments(); }
+      catch (err) { toast(err.message, true); }
+    } }, 'Delete')));
+  const deleteBtn = el('button', { type: 'button', class: 'small ghost danger', onclick: async () => {
+    if (!confirm(`Delete "${x.title}" with all its files, submissions and AI feedback?`)) return;
+    try { await call(`/api/admin/assignments/${x.id}`, { method: 'DELETE' }); asgState.openId = null; await TAB_RENDERERS.assignments(); }
+    catch (err) { toast(err.message, true); }
+  } }, 'Delete this assignment');
+  panels.push(panel(`${x.title}: files`,
+    el('div', { class: 'form-row' }, roleIn, fileIn, uploadBtn),
+    fileRows.length ? el('ul', {}, fileRows) : el('p', { class: 'muted' }, 'No files yet.'),
+    el('div', { style: 'margin-top:8px' }, deleteBtn)));
+
+  // ---- AI generation
+  const left = x.counts.pending + x.counts.error;
+  const gen = (redo) => async () => {
+    if (redo && !confirm('Rewrite everything, including what you have edited?')) return;
+    try {
+      const r = await call(`/api/admin/assignments/${x.id}/generate?redo=${redo}`, { method: 'POST' });
+      toast(r.already_running ? 'Already writing…' : 'Started; this page refreshes as it goes');
+      await TAB_RENDERERS.assignments();
+    } catch (err) { toast(err.message, true); }
+  };
+  const genRow = el('div', { class: 'form-row' },
+    el('button', { type: 'button', class: 'primary', disabled: x.generating || !left, onclick: gen(false) },
+      x.kind === 'homework' ? `Write AI feedback (${left} waiting)` : `Write AI answers (${left} waiting)`),
+    el('button', { type: 'button', class: 'ghost', disabled: x.generating, onclick: gen(true) }, 'Rewrite all'),
+    el('span', { class: 'muted small' }, x.generating ? 'Writing… (refreshing every few seconds)' : asgProgress(x)));
+
+  if (x.kind === 'homework') {
+    const subIn = el('input', { type: 'file', multiple: true, accept: '.zip,.ipynb' });
+    const netIn = el('input', { placeholder: 'NetID (only for single notebooks)', style: 'max-width:240px' });
+    const importBtn = el('button', { type: 'button', class: 'primary', onclick: async () => {
+      if (!subIn.files.length) return toast('Choose the submissions zip or notebooks first', true);
+      const form = new FormData();
+      for (const f of subIn.files) form.append('files', f);
+      form.append('netid', netIn.value);
+      importBtn.disabled = true;
+      try {
+        const r = await call(`/api/admin/assignments/${x.id}/submissions`, { method: 'POST', form });
+        asgState.importNotes = [`Imported ${r.imported} notebook(s) from ${r.students} student(s).`];
+        if (r.unknown_netids.length) asgState.importNotes.push(`Not on the roster (skipped): ${r.unknown_netids.join(', ')}`);
+        if (r.unreadable.length) asgState.importNotes.push(`Couldn't read: ${r.unreadable.join(', ')}`);
+        if (r.skipped_files) asgState.importNotes.push(`Ignored ${r.skipped_files} file(s) that aren't notebooks.`);
+        await TAB_RENDERERS.assignments();
+      } catch (err) { toast(err.message, true); importBtn.disabled = false; }
+    } }, 'Import');
+    const data = await call(`/api/admin/assignments/${x.id}/submissions`);
+    const stateBadge = (s) => el('span', { class: 'badge' + (s.feedback_state === 'error' ? ' red' : s.feedback_state === 'done' ? ' blue' : '') },
+      { pending: 'waiting', running: 'writing…', done: 'written', error: 'failed' }[s.feedback_state]);
+    const subRows = data.submissions.map((s) => el('tr', {},
+      el('td', {}, s.name), el('td', {}, s.student_no), el('td', {}, s.part || '—'),
+      el('td', {}, s.submitted_at ? formatLocal(s.submitted_at) : '—'),
+      el('td', {}, stateBadge(s), s.feedback_error ? el('div', { class: 'error small' }, s.feedback_error) : null),
+      el('td', {},
+        el('button', { type: 'button', class: 'small', onclick: () => viewSubmission(s.id) }, 'View / edit'),
+        el('button', { type: 'button', class: 'small ghost danger', onclick: async () => {
+          if (!confirm(`Remove ${s.name}'s submission (${s.part || 'notebook'})? They will see only the handout.`)) return;
+          try { await call(`/api/admin/submissions/${s.id}`, { method: 'DELETE' }); await TAB_RENDERERS.assignments(); }
+          catch (err) { toast(err.message, true); }
+        } }, 'Remove'))));
+    panels.push(panel(`${x.title}: submissions`,
+      el('p', { class: 'muted small' }, 'Upload the zip from HuskyCT ("Download assignment"), or single notebooks together with the student\'s NetID. '
+        + 'Each student\'s latest attempt is kept; for multi-part homework, each notebook is matched to its handout. '
+        + 'Students\' work is sent to the AI model to write the feedback.'),
+      el('div', { class: 'form-row' }, subIn, netIn, importBtn),
+      asgState.importNotes.length ? el('ul', { class: 'warn', style: 'margin-top:10px' }, asgState.importNotes.map((n) => el('li', {}, n))) : null,
+      el('div', { style: 'margin-top:12px' }, genRow),
+      data.missing.length ? el('p', { class: 'small' }, el('strong', {}, `Not submitted (${data.missing.length}): `),
+        data.missing.map((m) => `${m.name} (${m.student_no})`).join(', '), el('span', { class: 'muted' }, ' — they see only the handout.')) : null,
+      subRows.length ? el('div', { class: 'table-wrap' }, el('table', { class: 'data' },
+        el('thead', {}, el('tr', {}, ['Student', 'NetID', 'Part', 'Submitted', 'AI feedback', ''].map((h) => el('th', {}, h)))),
+        el('tbody', {}, subRows))) : el('p', { class: 'muted' }, 'No submissions imported yet.'),
+      el('div', { id: 'submission-viewer' })));
+  } else {
+    const qs = await call(`/api/admin/assignments/${x.id}/questions`);
+    const cards = qs.map((q) => {
+      const question = el('div', { class: 'md' });
+      question.innerHTML = renderMarkdown(q.question);
+      const answer = el('textarea', { class: 'prompt', style: 'min-height:140px' });
+      answer.value = q.answer || '';
+      const save = el('button', { type: 'button', class: 'small primary', onclick: async () => {
+        try { await call(`/api/admin/questions/${q.id}`, { method: 'PUT', body: { text: answer.value } }); toast(`Saved the answer to Q${q.qno}`); }
+        catch (err) { toast(err.message, true); }
+      } }, 'Save answer');
+      return el('div', { class: 'log-msg' }, question,
+        el('div', { class: 'small muted', style: 'margin:6px 0' }, `AI answer: ${q.answer_state}${q.answer_error ? ` (${q.answer_error})` : ''} — you can edit it below (Markdown).`),
+        answer, el('div', { style: 'margin-top:6px' }, save));
+    });
+    panels.push(panel(`${x.title}: questions and answers`, genRow,
+      cards.length ? el('div', {}, cards) : el('p', { class: 'muted' }, 'Upload the exam document above; it is split into questions automatically.')));
+  }
+  return panels;
+}
+
+async function viewSubmission(id) {
+  const box = $('#submission-viewer');
+  box.replaceChildren(el('div', { class: 'muted' }, 'Loading…'));
+  try {
+    const s = await call(`/api/admin/submissions/${id}`);
+    asgState.viewing = id;
+    clearTimeout(pollTimer);
+    const feedback = el('textarea', { class: 'prompt', style: 'min-height:260px' });
+    feedback.value = s.feedback || '';
+    const preview = el('div', { class: 'md feedback-card' });
+    const refresh = () => { preview.innerHTML = renderMarkdown(feedback.value || '_(empty)_'); };
+    feedback.addEventListener('input', refresh);
+    refresh();
+    const notebook = el('div', { class: 'nb' });
+    renderCells(notebook, s.cells);
+    box.replaceChildren(el('section', { class: 'card panel', style: 'margin-top:14px' },
+      el('h2', {}, `${s.name} (${s.student_no})${s.part ? ` — ${s.part}` : ''}`),
+      el('div', { class: 'muted small' }, `${s.original_name}${s.submitted_at ? `, submitted ${formatLocal(s.submitted_at)}` : ''} · AI feedback: ${s.feedback_state}`),
+      el('h3', {}, 'Feedback (Markdown; edit freely)'), feedback,
+      el('div', { class: 'form-row', style: 'margin:8px 0' },
+        el('button', { type: 'button', class: 'primary', onclick: async () => {
+          try { await call(`/api/admin/submissions/${id}/feedback`, { method: 'PUT', body: { text: feedback.value } }); toast('Feedback saved'); }
+          catch (err) { toast(err.message, true); }
+        } }, 'Save feedback'),
+        el('button', { type: 'button', class: 'ghost', onclick: () => { asgState.viewing = null; box.replaceChildren(); TAB_RENDERERS.assignments(); } }, 'Close')),
+      el('h3', {}, 'Preview'), preview,
+      el('h3', {}, 'Submitted notebook'), notebook));
+    box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (err) {
+    box.replaceChildren(el('p', { class: 'error' }, err.message));
+  }
+}
+
 // ================================================================== feedback
 
 TAB_RENDERERS.feedback = async function renderFeedback() {

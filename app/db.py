@@ -63,6 +63,55 @@ CREATE TABLE IF NOT EXISTS settings (
     key    TEXT PRIMARY KEY,
     value  TEXT NOT NULL
 );
+
+-- Homework and exams. Students see an assignment only when it's visible. For homework they see their
+-- own submission (plus AI feedback once released), or only the original handout if they didn't submit.
+-- For exams, everyone sees the questions, and the AI-written answers once released.
+CREATE TABLE IF NOT EXISTS assignments (
+    id          INTEGER PRIMARY KEY,
+    title       TEXT NOT NULL,
+    kind        TEXT NOT NULL CHECK (kind IN ('homework', 'exam')),
+    visible     INTEGER NOT NULL DEFAULT 0,
+    released    INTEGER NOT NULL DEFAULT 0,
+    position    INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS assignment_files (
+    id             INTEGER PRIMARY KEY,
+    assignment_id  INTEGER NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+    role           TEXT NOT NULL CHECK (role IN ('handout', 'solution', 'data')),
+    name           TEXT NOT NULL,
+    stored         TEXT NOT NULL,           -- path relative to DATA_DIR/assignments
+    UNIQUE (assignment_id, role, name)
+);
+
+CREATE TABLE IF NOT EXISTS submissions (
+    id                 INTEGER PRIMARY KEY,
+    assignment_id      INTEGER NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+    student_id         INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+    part               TEXT NOT NULL DEFAULT '',     -- the handout this submission answers
+    original_name      TEXT NOT NULL DEFAULT '',
+    stored             TEXT NOT NULL,
+    submitted_at       TEXT,
+    feedback           TEXT,
+    feedback_state     TEXT NOT NULL DEFAULT 'pending' CHECK (feedback_state IN ('pending', 'running', 'done', 'error')),
+    feedback_error     TEXT,
+    feedback_cost_usd  REAL NOT NULL DEFAULT 0,
+    UNIQUE (assignment_id, student_id, part)
+);
+
+CREATE TABLE IF NOT EXISTS exam_questions (
+    id               INTEGER PRIMARY KEY,
+    assignment_id    INTEGER NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+    qno              INTEGER NOT NULL,
+    question         TEXT NOT NULL,
+    answer           TEXT,
+    answer_state     TEXT NOT NULL DEFAULT 'pending' CHECK (answer_state IN ('pending', 'running', 'done', 'error')),
+    answer_error     TEXT,
+    answer_cost_usd  REAL NOT NULL DEFAULT 0,
+    UNIQUE (assignment_id, qno)
+);
 """
 
 

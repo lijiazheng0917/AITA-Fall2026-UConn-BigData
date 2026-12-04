@@ -45,6 +45,7 @@
       <nav class="tabs">
         <button type="button" data-view="chat" class="active">Ask</button>
         <button type="button" data-view="lectures">Lectures</button>
+        <button type="button" data-view="assignments">Assignments</button>
         <button type="button" data-view="practice">Python practice</button>
       </nav>
       <div class="spacer"></div>
@@ -105,6 +106,12 @@
       </aside>
     </div>
 
+    <!-- assignments: homework and exams -->
+    <div id="assignments-view" class="assignments hidden">
+      <aside id="assignment-list" class="deck-list"></aside>
+      <main id="assignment-main" class="assignment-main"></main>
+    </div>
+
     <!-- Python practice -->
     <div id="practice-view" class="practice hidden">
       <div class="practice-inner">
@@ -152,6 +159,7 @@
   <script src="/static/common.js?v=2"></script>
   <script src="/static/practice.js?v=2"></script>
   <script src="/static/lectures.js?v=3"></script>
+  <script src="/static/assignments.js?v=4"></script>
   <script src="/static/app.js?v=3"></script>
 </body>
 </html>

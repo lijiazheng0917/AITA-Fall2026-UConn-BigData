@@ -7,6 +7,7 @@ const state = {
   streaming: false,
   practiceStarted: false,
   lecturesStarted: false,
+  assignmentsStarted: false,
 };
 
 // ------------------------------------------------------------------ sign in
@@ -96,13 +97,14 @@ function showApp() {
   loadConversations();
   showWelcome();
   const view = (location.hash || '').slice(1);
-  if (['lectures', 'practice'].includes(view)) switchView(view);
+  if (['lectures', 'assignments', 'practice'].includes(view)) switchView(view);
 }
 
 function switchView(view) {
   document.querySelectorAll('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
   $('#chat-view').classList.toggle('hidden', view !== 'chat');
   $('#lectures-view').classList.toggle('hidden', view !== 'lectures');
+  $('#assignments-view').classList.toggle('hidden', view !== 'assignments');
   $('#practice-view').classList.toggle('hidden', view !== 'practice');
   $('#toggle-sidebar').classList.toggle('hidden', view !== 'chat');
   history.replaceState(null, '', view === 'chat' ? location.pathname : `#${view}`);
@@ -114,8 +116,18 @@ function switchView(view) {
     state.lecturesStarted = true;
     Lectures.start({ storageKey: `aita-lectures-${userKey()}`, onQuota: applyQuota });
   }
+  if (view === 'assignments' && !state.assignmentsStarted) {
+    state.assignmentsStarted = true;
+    Assignments.start({ onQuota: applyQuota });
+  }
   if (view === 'chat') $('#chat-input').focus();
 }
+
+/** Called from the assignments view: load a handout or submission into the practice area. */
+window.openInPractice = function openInPractice(notebook) {
+  switchView('practice');
+  Practice.openNotebookData(notebook);
+};
 
 /** Called from the practice area: put code + output into the chat box. */
 window.askTutor = function askTutor(text) {

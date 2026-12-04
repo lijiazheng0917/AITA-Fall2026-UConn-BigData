@@ -242,6 +242,116 @@ def extract_ipynb(path: Path, name: str | None = None) -> FileResult:
     return FileResult(name, chunks, None if chunks else "The notebook is empty")
 
 
+def display_outputs(cell: dict[str, Any]) -> list[dict[str, Any]]:
+    """A notebook cell's saved outputs, in the shape the browser renders (text/stderr/error/html/png/jpeg)."""
+    outs: list[dict[str, Any]] = []
+    for o in cell.get("outputs") or []:
+        kind = o.get("output_type")
+        if kind == "stream":
+            outs.append({"kind": "stderr" if o.get("name") == "stderr" else "text", "data": _join(o.get("text"))[:20000]})
+        elif kind in ("execute_result", "display_data"):
+            d = o.get("data") or {}
+            if "image/png" in d:
+                outs.append({"kind": "png", "data": _join(d["image/png"]).replace("\n", "")})
+            elif "image/jpeg" in d:
+                outs.append({"kind": "jpeg", "data": _join(d["image/jpeg"]).replace("\n", "")})
+            elif "text/html" in d:
+                outs.append({"kind": "html", "data": _join(d["text/html"])[:200000]})
+            elif "text/plain" in d:
+                outs.append({"kind": "text", "data": _join(d["text/plain"])[:20000]})
+        elif kind == "error":
+            outs.append({"kind": "error", "data": f"{o.get('ename', 'Error')}: {o.get('evalue', '')}"})
+    return outs
+
+
+def notebook_view(nb: dict[str, Any]) -> list[dict[str, Any]]:
+    """Cells for read-only display: [{type, source, outputs?}]."""
+    cells = []
+    for cell in notebook_cells(nb):
+        kind = cell.get("cell_type")
+        if kind not in ("markdown", "code"):
+            continue
+        item: dict[str, Any] = {"type": kind, "source": _join(cell.get("source"))}
+        if kind == "code":
+            item["outputs"] = display_outputs(cell)
+        cells.append(item)
+    return cells
+
+
+def notebook_model_text(nb: dict[str, Any], output_chars: int = 800, limit: int = 60000) -> str:
+    """A notebook as plain text for the model: markdown, code, and truncated text outputs."""
+    lang = notebook_language(nb)
+    parts: list[str] = []
+    for idx, cell in enumerate(notebook_cells(nb), start=1):
+        source = _join(cell.get("source")).strip()
+        if cell.get("cell_type") == "markdown":
+            if source:
+                parts.append(source)
+        elif cell.get("cell_type") == "code":
+            piece = f"[cell {idx}]\n```{lang}\n{source}\n```"
+            outs = []
+            for o in display_outputs(cell):
+                if o["kind"] in ("png", "jpeg"):
+                    outs.append("[figure]")
+                elif o["kind"] == "html":
+                    outs.append("[HTML output, e.g. a table]")
+                else:
+                    text = o["data"]
+                    outs.append(text if len(text) <= output_chars else text[:output_chars] + " … (truncated)")
+            if outs:
+                piece += "\nOutput:\n" + "\n".join(outs)
+            parts.append(piece)
+    text = "\n\n".join(parts)
+    return text if len(text) <= limit else text[:limit] + "\n… (notebook truncated)"
+
+
+# ---------------------------------------------------------------- Word documents (exams)
+
+def docx_blocks(path: Path) -> list[str]:
+    """Paragraphs and tables of a .docx, in order; tables become Markdown tables."""
+    import zipfile
+    from xml.etree import ElementTree as ET
+
+    w = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    with zipfile.ZipFile(path) as z:
+        root = ET.fromstring(z.read("word/document.xml"))
+    body = root.find(f"{w}body")
+    blocks: list[str] = []
+
+    def text_of(el) -> str:
+        return "".join(t.text or "" for t in el.iter(f"{w}t")).strip()
+
+    for el in list(body) if body is not None else []:
+        if el.tag == f"{w}p":
+            text = text_of(el)
+            if text:
+                blocks.append(text)
+        elif el.tag == f"{w}tbl":
+            rows = [[text_of(c) for c in tr.iter(f"{w}tc")] for tr in el.iter(f"{w}tr")]
+            if rows:
+                width = max(len(r) for r in rows)
+                rows = [r + [""] * (width - len(r)) for r in rows]
+                lines = ["| " + " | ".join(rows[0]) + " |", "|" + "---|" * width]
+                lines += ["| " + " | ".join(r) + " |" for r in rows[1:]]
+                blocks.append("\n".join(lines))
+    return blocks
+
+
+def split_questions(blocks: list[str]) -> list[tuple[int, str]]:
+    """Group blocks into numbered questions ("Q1: ...", "Question 2.", "3) ...")."""
+    pattern = re.compile(r"^\s*(?:Q(?:uestion)?\s*(\d+)\s*[:.)]|(\d+)\s*[.)]\s)", re.I)
+    questions: list[tuple[int, list[str]]] = []
+    for block in blocks:
+        m = pattern.match(block)
+        if m:
+            questions.append((int(m.group(1) or m.group(2)), [block]))
+        elif questions:
+            questions[-1][1].append(block)
+    if not questions:
+        return [(1, "\n\n".join(blocks))] if blocks else []
+    return [(n, "\n\n".join(parts)) for n, parts in questions]
+
+
 # ---------------------------------------------------------------- Markdown / plain text
 
 def extract_text_file(path: Path, name: str | None = None) -> FileResult:

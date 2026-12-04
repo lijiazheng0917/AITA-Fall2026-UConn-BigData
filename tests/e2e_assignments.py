@@ -1,0 +1,150 @@
+"""Browser check of the Assignments feature (not run by pytest; needs playwright and Chrome).
+
+    .venv/bin/python tests/e2e_assignments.py
+"""
+from __future__ import annotations
+
+import sys
+import tempfile
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tests"))
+from e2e_browser import BASE, PASSWORD, SHOTS, start_server  # noqa: E402
+from test_assignments import PART1, PART2, gradebook_zip, make_docx  # noqa: E402
+
+
+def main() -> int:
+    SHOTS.mkdir(exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix="aita-e2e-asg-"))
+    (work / "hw3-1.ipynb").write_bytes(PART1)
+    (work / "hw3-2.ipynb").write_bytes(PART2)
+    (work / "letters.csv").write_text("x,y\n1,2\n", encoding="utf-8")
+    (work / "gradebook.zip").write_bytes(gradebook_zip())
+    (work / "midterm.docx").write_bytes(make_docx(["Midterm (15 pts)", "Q1: x = [1, 33, 10], x1, x2 = np.split(x, [1])", "write x1",
+                                                   "Q2: mean pooling of", [["1", "2"], ["3", "4"]]]))
+    (work / "roster.csv").write_text("Name,NetID\nJane Doe,jdoe1\nLilian Late,llate2\n", encoding="utf-8")
+    server = start_server(work / "data")
+    problems: list[str] = []
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(channel="chrome", headless=True)
+            page = browser.new_page(viewport={"width": 1280, "height": 900})
+            page.on("pageerror", lambda e: problems.append(f"page error: {e}"))
+            page.on("console", lambda m: problems.append(f"console {m.type}: {m.text}") if m.type == "error" else None)
+            page.on("dialog", lambda d: d.accept())
+            shot = lambda name: page.screenshot(path=str(SHOTS / f"{name}.png"))  # noqa: E731
+
+            # ---- staff: roster, homework, exam
+            page.goto(BASE + "/?role=staff")
+            page.fill("#login-password", PASSWORD)
+            page.click("#staff-form button[type=submit]")
+            page.wait_for_url(BASE + "/admin")
+            page.click("#admin-tabs button[data-tab=students]")
+            page.set_input_files("input[type=file]", str(work / "roster.csv"))
+            page.click("button:has-text('Import roster')")
+            expect(page.locator("table.data tbody tr")).to_have_count(2)
+
+            page.click("#admin-tabs button[data-tab=assignments]")
+            page.fill("label:has-text('Title') input", "Homework 3")
+            page.click("button:has-text('Create')")
+            expect(page.locator("h2", has_text="Homework 3: files")).to_be_visible()
+            files_panel = page.locator("section", has=page.locator("h2", has_text="Homework 3: files"))
+            files_panel.locator("input[type=file]").set_input_files([str(work / "hw3-1.ipynb"), str(work / "hw3-2.ipynb")])
+            files_panel.locator("button:has-text('Upload')").click()
+            expect(page.locator("text=Handout: hw3-2.ipynb")).to_be_visible()
+            files_panel = page.locator("section", has=page.locator("h2", has_text="Homework 3: files"))
+            files_panel.locator("select").select_option("data")
+            files_panel.locator("input[type=file]").set_input_files(str(work / "letters.csv"))
+            files_panel.locator("button:has-text('Upload')").click()
+            expect(page.locator("text=Data file: letters.csv")).to_be_visible()
+
+            subs_panel = page.locator("section", has=page.locator("h2", has_text="Homework 3: submissions"))
+            subs_panel.locator("input[type=file]").set_input_files(str(work / "gradebook.zip"))
+            subs_panel.locator("button:has-text('Import')").click()
+            expect(page.locator("text=Imported 2 notebook(s) from 1 student(s).")).to_be_visible()
+            expect(page.locator("text=Not on the roster (skipped): ghost9")).to_be_visible()
+            expect(page.locator("text=Not submitted (1):")).to_be_visible()
+            page.locator("tr", has_text="hw3-1.ipynb").locator("button:has-text('View / edit')").click()
+            page.locator("#submission-viewer textarea").fill("## Summary\nNice forest. You used **RandomForestClassifier** correctly.")
+            page.click("button:has-text('Save feedback')")
+            expect(page.locator("#toast")).to_contain_text("Feedback saved")
+            page.click("button:has-text('Close')")
+            row = page.locator("tr", has_text="Homework 3").first
+            row.locator("label:has-text('visible') input").check()
+            expect(page.locator("#toast")).to_contain_text("visible to students")
+            page.locator("tr", has_text="Homework 3").first.locator("label:has-text('feedback released') input").check()
+            expect(page.locator("#toast")).to_contain_text("Released")
+            shot("20-admin-homework")
+
+            page.fill("label:has-text('Title') input", "Midterm")
+            page.select_option("label:has-text('Type') select", "exam")
+            page.click("button:has-text('Create')")
+            exam_files = page.locator("section", has=page.locator("h2", has_text="Midterm: files"))
+            exam_files.locator("input[type=file]").set_input_files(str(work / "midterm.docx"))
+            exam_files.locator("button:has-text('Upload')").click()
+            expect(page.locator("#toast")).to_contain_text("Found 2 questions")
+            first_answer = page.locator(".log-msg textarea").first
+            first_answer.fill("**Answer:** x1 = [1]")
+            page.locator(".log-msg button:has-text('Save answer')").first.click()
+            expect(page.locator("#toast")).to_contain_text("Saved the answer to Q1")
+            page.locator("tr", has_text="Midterm").locator("label:has-text('visible') input").check()
+            page.wait_for_timeout(300)
+            page.locator("tr", has_text="Midterm").locator("label:has-text('answers released') input").check()
+            expect(page.locator("#toast")).to_contain_text("Released")
+            shot("21-admin-exam")
+
+            # ---- Jane submitted: own work + feedback + ask
+            page.click("#logout-btn")
+            page.wait_for_url(BASE + "/")
+            page.fill("#login-name", "Jane Doe")
+            page.fill("#login-no", "jdoe1")
+            page.click("#student-form button[type=submit]")
+            page.click(".tabs button[data-view=assignments]")
+            expect(page.locator(".deck-item", has_text="Homework 3")).to_contain_text("Submitted")
+            expect(page.locator(".feedback-card").first).to_contain_text("Nice forest")
+            expect(page.locator(".feedback-card").nth(1)).to_contain_text("will appear here")   # part 2 has no feedback yet
+            page.locator("summary", has_text="Show your submitted notebook").first.click()
+            expect(page.locator(".nb-code").first).to_contain_text("RandomForestClassifier")
+            ask = page.locator("section", has=page.locator("h3", has_text="Ask about your feedback"))
+            ask.locator("textarea").fill("Why is my forest fine?")
+            ask.locator("button:has-text('Ask')").click()
+            expect(ask.locator(".msg.assistant .md").last).to_contain_text("Demo mode", timeout=15000)
+            shot("22-student-submitted")
+            page.locator(".deck-item", has_text="Midterm").click()
+            expect(page.locator(".q-card").first).to_contain_text("x1 = [1]")
+            expect(page.locator(".q-card").nth(1)).to_contain_text("will appear here")
+            expect(page.locator(".q-card table")).to_be_visible()
+
+            # ---- Lilian didn't submit: handout only, no help
+            page.click("#logout-btn")
+            page.wait_for_url(BASE + "/")
+            page.fill("#login-name", "Lilian Late")
+            page.fill("#login-no", "llate2")
+            page.click("#student-form button[type=submit]")
+            page.click(".tabs button[data-view=assignments]")
+            expect(page.locator(".deck-item", has_text="Homework 3")).to_contain_text("Not submitted")
+            expect(page.locator(".notice-panel")).to_contain_text("only the original assignment")
+            expect(page.locator(".nb-code").first).to_contain_text("TODO")
+            expect(page.locator("text=Ask about your feedback")).to_have_count(0)
+            expect(page.locator(".feedback-card")).to_have_count(0)
+            shot("23-student-not-submitted")
+            page.locator("button:has-text('Open in Python practice')").first.click()
+            expect(page.locator("#practice-view")).to_be_visible()
+            expect(page.locator(".md-cell")).to_contain_text("ensembles", timeout=10000)
+            expect(page.locator("#py-status")).to_have_text("Python is ready", timeout=120000)
+            expect(page.locator("#toast")).to_contain_text("Uploaded letters.csv", timeout=30000)
+            browser.close()
+    finally:
+        server.terminate()
+        log = server.communicate(timeout=10)[0].decode(errors="replace")
+    server_errors = [line for line in log.splitlines() if "ERROR" in line or "Traceback" in line]
+    print("browser problems:", problems or "none")
+    print("server errors:", "\n".join(server_errors) if server_errors else "none")
+    return 1 if problems or server_errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
