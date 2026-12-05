@@ -104,3 +104,20 @@ def test_questions_about_code_send_the_selected_cell(client, monkeypatch):
     assert (events[0]["sources"][0]["source"], events[0]["sources"][0]["location"]) == ("Your notebook: Loops", "its code")
 
     assert client.post("/api/chat", json={"message": "x", "code": {"code": "x" * 30000}}).status_code == 422
+
+
+def test_scikit_learn_models_show_as_their_plain_repr():
+    """scikit-learn's HTML drawing of a model needs Jupyter's scripts; elsewhere it only says to rerun the cell
+    "in a Jupyter environment". Saved outputs like that show the plain repr; other HTML (a table) stays HTML."""
+    from app.ingest import display_outputs
+    model = {"output_type": "execute_result", "execution_count": 3, "metadata": {}, "data": {
+        "text/html": '<style>#sk-container-id-1 {color: black;}</style><div id="sk-container-id-1" class="sk-top-container">'
+                     '<div class="sk-text-repr-fallback"><pre>LinearRegression()</pre><b>In a Jupyter environment, please '
+                     'rerun this cell to show the HTML representation or trust the notebook.</b></div></div>',
+        "text/plain": "LinearRegression()"}}
+    table = {"output_type": "execute_result", "execution_count": 4, "metadata": {}, "data": {
+        "text/html": "<table><tr><td>1</td></tr></table>", "text/plain": "   a\n0  1"}}
+    assert display_outputs({"outputs": [model, table]}) == [
+        {"kind": "text", "data": "LinearRegression()"},
+        {"kind": "html", "data": "<table><tr><td>1</td></tr></table>"},
+    ]

@@ -114,6 +114,8 @@ def _aita_rich(value):
             except Exception:
                 out = None
             if out:
+                if kind == "html" and isinstance(out, str) and "sk-text-repr-fallback" in out:
+                    break   # scikit-learn's drawing of a model needs Jupyter's scripts: show its plain repr instead
                 if kind == "png" and isinstance(out, bytes):
                     out = base64.b64encode(out).decode("ascii")
                 return kind, out[:300000] if isinstance(out, str) else out

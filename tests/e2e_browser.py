@@ -249,6 +249,12 @@ def main() -> int:
             expect(magic_cell.locator(".out-text").first).to_contain_text("per loop", timeout=60000)
             expect(magic_cell.locator(".out-html table")).to_be_visible()
             expect(magic_cell.locator(".out-html b")).to_have_text("bold")
+            # a scikit-learn model shows as its plain repr, not the HTML that only says to rerun it in Jupyter
+            page.keyboard.type("from sklearn.linear_model import LinearRegression\nLinearRegression()")
+            page.keyboard.press("Shift+Enter")
+            model_cell = page.locator(".cell").nth(5)
+            expect(model_cell.locator(".out-text")).to_contain_text("LinearRegression()", timeout=180000)
+            expect(model_cell).not_to_contain_text("In a Jupyter environment")
             page.on("dialog", lambda d: d.accept())
             # The scratch notebook was saved as she typed; it's in "My notebooks".
             expect(page.locator("#nb-save")).to_have_text("Saved", timeout=10000)

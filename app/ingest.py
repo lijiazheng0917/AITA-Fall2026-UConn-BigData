@@ -267,6 +267,11 @@ def _squeeze(text: str, budget: int) -> str:
     return f"{text[:head]}\n… ({len(text) - budget} characters omitted) …\n{text[-tail:]}"
 
 
+# scikit-learn draws a model (e.g. a fitted pipeline) as HTML that needs Jupyter's scripts; anywhere else it shows
+# only a note about rerunning the cell "in a Jupyter environment". Such an output is shown as its plain repr instead.
+SKLEARN_HTML_MARK = "sk-text-repr-fallback"
+
+
 def display_outputs(cell: dict[str, Any]) -> list[dict[str, Any]]:
     """A notebook cell's saved outputs, in the shape the browser renders (text/stderr/error/html/png/jpeg)."""
     outs: list[dict[str, Any]] = []
@@ -281,7 +286,7 @@ def display_outputs(cell: dict[str, Any]) -> list[dict[str, Any]]:
                 outs.append({"kind": "png", "data": _join(d["image/png"]).replace("\n", "")})
             elif "image/jpeg" in d:
                 outs.append({"kind": "jpeg", "data": _join(d["image/jpeg"]).replace("\n", "")})
-            elif "text/html" in d:
+            elif "text/html" in d and not ("text/plain" in d and SKLEARN_HTML_MARK in _join(d["text/html"])):
                 outs.append({"kind": "html", "data": _join(d["text/html"])[:200000]})
             elif "text/plain" in d:
                 outs.append({"kind": "text", "data": _squeeze(_clean_output(_join(d["text/plain"])), 20000)})
