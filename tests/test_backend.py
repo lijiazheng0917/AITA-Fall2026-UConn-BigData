@@ -121,6 +121,24 @@ def test_tokenize_english_code_and_chinese():
     assert "tsne" in tokenize("t-SNE plot")
 
 
+def test_words_about_the_materials_dont_drown_the_topic():
+    """"Was k-means covered in the lecture slides or the ipynbs? It was an exam question": the code that uses KMeans
+    comes first, not whatever mentions slides, lectures or the exam."""
+    import asyncio
+    from app.ingest import Chunk
+    from app.search import Index
+    chunks = [
+        Chunk("intro.pdf", "page 7", "In this lecture: the slides cover the course, the exam and how questions are graded."),
+        Chunk("final-exam-scope.md", "text", "The exam covers the whole course. Questions can cover anything taught in class."),
+        Chunk("unsupervised.ipynb", "cells 1–4", "from sklearn.cluster import KMeans\nkmeans = KMeans(n_clusters=5).fit(X)\n"
+                                                    "segmented_img = kmeans.cluster_centers_[kmeans.labels_]"),
+    ]
+    q = "For the utilities of k-means, was it covered anywhere? In the ipynbs or lecture slides? It was an exam question."
+    hits = asyncio.run(Index(chunks, None, None).search(q, 3))
+    assert hits[0].source == "unsupervised.ipynb"
+    assert asyncio.run(Index(chunks, None, None).search("the exam?", 3))      # nothing but such words: still searched
+
+
 def test_parse_sse_lines_usage_and_errors():
     from app import llm
 

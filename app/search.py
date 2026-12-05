@@ -28,6 +28,14 @@ log = logging.getLogger("aita.search")
 _TOKEN = re.compile(r"[A-Za-z0-9_]+|[㐀-䶿一-鿿豈-﫿]+")
 _CAMEL = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+")
 _HYPHENATED = re.compile(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+")
+
+# Words about the course materials themselves ("was k-means covered in the lecture slides or the ipynbs?"). In a
+# keyword search they match whatever happens to mention slides or the exam and push down what the question is
+# about, so they're left out of the query, unless the question has nothing else.
+META_WORDS = {
+    "lecture", "lectures", "slide", "slides", "notebook", "notebooks", "ipynb", "ipynbs", "material", "materials",
+    "course", "class", "covered", "cover", "covers", "taught", "anywhere", "exam", "exams", "question", "questions",
+}
 STOPWORDS = {
     "a", "an", "the", "and", "or", "but", "if", "then", "else", "of", "to", "in", "on", "at", "by",
     "for", "with", "from", "as", "is", "are", "was", "were", "be", "been", "it", "its", "this", "that",
@@ -111,7 +119,8 @@ class Index:
         if not self.chunks or not query.strip():
             return []
         rankings: list[list[int]] = []
-        bm = self.bm25.scores(tokenize(query))
+        words = tokenize(query)
+        bm = self.bm25.scores([w for w in words if w not in META_WORDS] or words)
         if bm:
             rankings.append(sorted(bm, key=bm.__getitem__, reverse=True)[:30])
         if self.embeddings is not None and self.embedding_model and config.OPENROUTER_API_KEY:
