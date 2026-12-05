@@ -351,6 +351,7 @@ function logoutToLogin() {
 }
 
 async function logout() {
+  if (state.practiceStarted) await Practice.flush();   // a notebook change from the last second is saved first
   try { await api('/api/logout', { method: 'POST' }); } catch { /* ignore */ }
   logoutToLogin();
 }
@@ -375,6 +376,11 @@ async function init() {
   });
   $('#toggle-sidebar').addEventListener('click', () => $('#sidebar').classList.toggle('open'));
   resizableList($('#chat-view'), 'aita-list-w:chat', 420);
+  // "Try it" on a Python code block in an answer: the code goes into Python practice, below the selected cell
+  setCodeRunner((code, from) => {
+    if (!from?.closest('#practice-view')) switchView('practice');
+    Practice.insertCode(code);
+  });
   // A cited source opens where it is: a slide in Lectures, notebook cells in Python practice, homework, feedback or
   // an exam question in Assignments. Following one from a page's own chat panel keeps that chat.
   setLinkOpener((link, from) => {

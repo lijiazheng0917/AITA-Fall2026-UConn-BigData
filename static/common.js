@@ -133,27 +133,41 @@ function renderMarkdown(source) {
   return html.replace(/MATHPH(\d+)XEND/g, (_, i) => stash[Number(i)] ?? '');
 }
 
-/** Syntax highlighting and copy buttons for code blocks (call once a message is complete). */
-function enhanceCode(container) {
+/* "Try it" on a Python code block in an answer puts the code in Python practice: the student page says how (app.js). */
+let codeRunner = null;
+function setCodeRunner(fn) { codeRunner = fn; }
+const PYTHON_BLOCK = /\blanguage-(?:python3?|py|ipython)\b/;
+
+/** Syntax highlighting and copy buttons for code blocks (call once a message is complete). `tryIt`: an AI answer,
+    whose Python blocks also get "Try it". */
+function enhanceCode(container, { tryIt = false } = {}) {
   container.querySelectorAll('pre > code').forEach((code) => {
+    const python = PYTHON_BLOCK.test(code.className);   // as written (```python), before highlighting adds classes
     if (window.hljs && !code.classList.contains('hljs')) {
       try { hljs.highlightElement(code); } catch { /* unknown language */ }
     }
     const pre = code.parentElement;
-    if (!pre.querySelector('.copy-btn')) {
-      pre.append(el('button', {
-        class: 'copy-btn small ghost', type: 'button',
-        onclick: async (ev) => {
-          ev.stopPropagation();
-          try {
-            await navigator.clipboard.writeText(code.innerText);
-            toast('Copied');
-          } catch {
-            toast('Copy failed; please select and copy manually', true);
-          }
-        },
-      }, 'Copy'));
+    if (pre.querySelector('.code-actions')) return;
+    const actions = el('div', { class: 'code-actions' });
+    if (tryIt && python && codeRunner) {
+      actions.append(el('button', {
+        class: 'try-btn small', type: 'button', title: 'Put this code in a new cell in Python practice, to run it yourself',
+        onclick: (ev) => { ev.stopPropagation(); codeRunner(code.innerText, ev.currentTarget); },
+      }, 'Try it'));
     }
+    actions.append(el('button', {
+      class: 'copy-btn small ghost', type: 'button',
+      onclick: async (ev) => {
+        ev.stopPropagation();
+        try {
+          await navigator.clipboard.writeText(code.innerText);
+          toast('Copied');
+        } catch {
+          toast('Copy failed; please select and copy manually', true);
+        }
+      },
+    }, 'Copy'));
+    pre.append(actions);
   });
 }
 
@@ -427,7 +441,7 @@ function renderSources(sources, used) {
 /** Full rendering of a finished assistant answer into `body`. */
 function renderAnswer(body, text, sources) {
   body.innerHTML = renderMarkdown(text);
-  enhanceCode(body);
+  enhanceCode(body, { tryIt: true });
   const box = body.parentElement;
   box.querySelector('.sources')?.remove();
   const used = linkCitations(body, sources || [], (n, ev) => {
