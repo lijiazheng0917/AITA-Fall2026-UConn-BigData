@@ -8,14 +8,15 @@
   <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
   <link rel="stylesheet" href="/static/vendor/highlight/github.min.css">
   <link rel="stylesheet" href="/static/vendor/codemirror/codemirror.css">
-  <link rel="stylesheet" href="/static/style.css?v=17">
+  <link rel="stylesheet" href="/static/style.css?v=18">
 </head>
 <body>
   <!-- ============ sign in ============ -->
   <div id="login-view" class="login-wrap hidden">
     <div class="card login-card">
-      <h1>AI TA</h1>
-      <div class="muted" id="login-course"></div>
+      <div class="login-term hidden" id="login-term"></div>
+      <h1 id="login-course">AI TA</h1>
+      <div class="muted" id="login-site"></div>
       <div class="segmented" role="tablist">
         <button type="button" id="role-student" class="active">Student</button>
         <button type="button" id="role-staff">TA / Instructor</button>
@@ -216,6 +217,6 @@
   <script src="/static/lectures.js?v=9"></script>
   <script src="/static/assignments.js?v=11"></script>
   <script src="/static/profile.js?v=4"></script>
-  <script src="/static/app.js?v=11"></script>
+  <script src="/static/app.js?v=12"></script>
 </body>
 </html>

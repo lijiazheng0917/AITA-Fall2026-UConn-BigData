@@ -160,11 +160,11 @@ def student_quota(student: sqlite3.Row, s: settings_mod.Settings) -> dict[str, f
 def me_payload(actor: Actor) -> dict[str, Any]:
     s = settings_mod.load()
     if actor.kind == "staff":
-        return {"role": "staff", "name": "Course staff", "course_name": s.course_name, "unlimited": True}
+        return {"role": "staff", "name": "Course staff", "course_name": s.course_name, "site_name": s.site_name, "unlimited": True}
     st = actor.student
     payload = {
         "role": "student", "name": st["name"], "student_no": st["student_no"],
-        "course_name": s.course_name, "unlimited": False, "budget_visible": s.show_budget,
+        "course_name": s.course_name, "site_name": s.site_name, "unlimited": False, "budget_visible": s.show_budget,
     }
     if s.show_budget:   # otherwise amounts never leave the server
         payload.update(student_quota(st, s))
@@ -254,7 +254,8 @@ class StaffLoginIn(BaseModel):
 @app.get("/api/config")
 async def public_config():
     s = settings_mod.load()
-    return {"course_name": s.course_name, "id_label": s.id_label, "staff_login_enabled": bool(config.ADMIN_PASSWORD)}
+    return {"course_name": s.course_name, "course_term": s.course_term, "site_name": s.site_name, "id_label": s.id_label,
+            "staff_login_enabled": bool(config.ADMIN_PASSWORD)}
 
 
 def _roster_student(request: Request, raw_student_no: str) -> sqlite3.Row:
@@ -1955,6 +1956,8 @@ async def admin_reindex(request: Request):
 
 class SettingsIn(BaseModel):
     course_name: str | None = Field(default=None, max_length=100)
+    course_term: str | None = Field(default=None, max_length=80)
+    site_name: str | None = Field(default=None, max_length=60)
     id_label: str | None = Field(default=None, max_length=40)
     model: str | None = Field(default=None, max_length=200)
     reasoning_effort: str | None = None
@@ -1988,7 +1991,7 @@ async def admin_put_settings(body: SettingsIn, request: Request):
     updates = body.model_dump(exclude_none=True)
     if "reasoning_effort" in updates and updates["reasoning_effort"] not in settings_mod.REASONING_CHOICES:
         raise HTTPException(400, "Invalid reasoning effort.")
-    for key in ("course_name", "id_label", "model", "embedding_model", "system_prompt"):
+    for key in ("course_name", "course_term", "site_name", "id_label", "model", "embedding_model", "system_prompt"):
         if key in updates:
             updates[key] = str(updates[key]).strip()
     if updates.get("model") == "":

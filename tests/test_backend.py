@@ -474,6 +474,14 @@ def test_settings_roundtrip(client):
     assert client.get("/api/config").json()["course_name"] == "Intro to Machine Learning"
     client.put("/api/admin/settings", json={"id_label": "NetID"})
     assert client.get("/api/config").json()["id_label"] == "NetID"
+    # the sign-in page's line above the course name, and the site's name (empty name: the default)
+    cfg = client.get("/api/config").json()
+    assert (cfg["course_term"], cfg["site_name"]) == ("", "AI TA")
+    client.put("/api/admin/settings", json={"course_term": "  UConn · Fall 2026 ", "site_name": "AI Learning System"})
+    cfg = client.get("/api/config").json()
+    assert (cfg["course_term"], cfg["site_name"]) == ("UConn · Fall 2026", "AI Learning System")
+    client.put("/api/admin/settings", json={"site_name": " "})
+    assert client.get("/api/config").json()["site_name"] == "AI TA"
     assert client.put("/api/admin/settings", json={"reasoning_effort": "turbo"}).status_code == 400
     assert client.put("/api/admin/settings", json={"model": "   "}).status_code == 400
 

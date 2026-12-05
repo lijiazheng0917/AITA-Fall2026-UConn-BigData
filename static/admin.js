@@ -715,6 +715,8 @@ const EFFORT_LABELS = { '': 'Model default', low: 'Low (cheaper, fine for most q
 TAB_RENDERERS.settings = async function renderSettings() {
   const s = await call('/api/admin/settings');
   const courseIn = el('input', { value: s.course_name });
+  const termIn = el('input', { value: s.course_term, placeholder: 'UConn · Fall 2026' });
+  const siteIn = el('input', { value: s.site_name, placeholder: 'AI TA' });
   const idLabelIn = el('input', { value: s.id_label, placeholder: 'Student ID' });
   const modelIn = el('input', { value: s.model, list: 'model-options', spellcheck: 'false' });
   const modelHint = el('div', { class: 'muted small' });
@@ -757,7 +759,8 @@ TAB_RENDERERS.settings = async function renderSettings() {
     saveBtn.disabled = true;
     try {
       const r = await call('/api/admin/settings', { method: 'PUT', body: {
-        course_name: courseIn.value, id_label: idLabelIn.value, model: modelIn.value, reasoning_effort: effortIn.value,
+        course_name: courseIn.value, course_term: termIn.value, site_name: siteIn.value,
+        id_label: idLabelIn.value, model: modelIn.value, reasoning_effort: effortIn.value,
         embedding_model: embedIn.value, default_budget_usd: parseFloat(budgetIn.value), show_budget: showBudgetIn.checked, slide_notes: slideNotesIn.checked,
         max_output_tokens: parseInt(tokensIn.value, 10), system_prompt: promptIn.value,
       } });
@@ -774,6 +777,9 @@ TAB_RENDERERS.settings = async function renderSettings() {
   content().replaceChildren(panel('Settings', el('div', { class: 'form-grid' },
     !s.api_key_configured ? el('ul', { class: 'warn' }, el('li', {}, 'OPENROUTER_API_KEY is not set (set it in your hosting platform\'s environment variables), so the chat is in demo mode.')) : null,
     el('label', {}, 'Course name', courseIn),
+    el('div', { class: 'form-row' },
+      el('label', {}, 'Line above the course name on the sign-in page, e.g. school and term (leave empty for none)', termIn),
+      el('label', {}, 'Name of the site, shown on the sign-in page and in the browser tab', siteIn)),
     el('label', {}, 'Name of the sign-in ID shown to students (for example "Student ID" or "NetID")', idLabelIn),
     el('label', {}, 'Model (an OpenRouter model ID; click the box to pick from the list)', modelIn, modelList), modelHint,
     el('label', {}, 'Reasoning effort (when the model supports it; higher is slower and costs more)', effortIn),
@@ -797,6 +803,7 @@ async function init() {
   try {
     const cfg = await api('/api/config');
     $('#course-title').textContent = cfg.course_name;
+    document.title = `Admin · ${cfg.site_name || 'AI TA'}`;
   } catch { /* ignore */ }
   document.querySelectorAll('#admin-tabs button').forEach((b) => b.addEventListener('click', () => {
     if (b.dataset.tab === 'conversations') { convState.studentId = null; convState.studentName = null; convState.offset = 0; }

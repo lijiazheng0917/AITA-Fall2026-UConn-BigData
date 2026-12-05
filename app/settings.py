@@ -10,6 +10,8 @@ REASONING_CHOICES = ("", "low", "medium", "high")   # "" = the model's own defau
 
 DEFAULTS: dict[str, str] = {
     "course_name": "My Course",
+    "course_term": "",                  # a line above the course name on the sign-in page, e.g. "UConn · Fall 2026"
+    "site_name": "AI TA",               # what the site is called on the sign-in page and in the browser tab
     "id_label": "Student ID",
     "model": "deepseek/deepseek-v4.1-flash-1017",
     "reasoning_effort": "low",
@@ -25,6 +27,8 @@ DEFAULTS: dict[str, str] = {
 @dataclass
 class Settings:
     course_name: str
+    course_term: str
+    site_name: str
     id_label: str
     model: str
     reasoning_effort: str
@@ -59,6 +63,8 @@ def load() -> Settings:
     effort = raw["reasoning_effort"].strip()
     return Settings(
         course_name=raw["course_name"].strip() or DEFAULTS["course_name"],
+        course_term=raw["course_term"].strip()[:80],
+        site_name=raw["site_name"].strip()[:60] or DEFAULTS["site_name"],
         id_label=raw["id_label"].strip()[:40] or DEFAULTS["id_label"],
         model=raw["model"].strip() or DEFAULTS["model"],
         reasoning_effort=effort if effort in REASONING_CHOICES else DEFAULTS["reasoning_effort"],

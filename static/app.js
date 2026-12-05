@@ -92,7 +92,13 @@ async function submitStudentLogin(ev) {
 function showLogin(config) {
   $('#app-view').classList.add('hidden');
   $('#login-view').classList.remove('hidden');
+  // The course, with the school and term above it and what the site is below: "UConn · Fall 2026",
+  // "Big Data Analytics", "AI Learning System" (all set in the admin page's Settings)
+  $('#login-term').textContent = config.course_term || '';
+  $('#login-term').classList.toggle('hidden', !config.course_term);
   $('#login-course').textContent = config.course_name || '';
+  $('#login-site').textContent = config.site_name || '';
+  document.title = [config.course_name, config.site_name].filter(Boolean).join(' · ');
   $('#login-no-label').textContent = config.id_label || 'Student ID';
   document.querySelectorAll('.id-label').forEach((n) => { n.textContent = config.id_label || 'Student ID'; });
   const params = new URLSearchParams(location.search);
@@ -133,7 +139,7 @@ function showApp() {
   $('#login-view').classList.add('hidden');
   $('#app-view').classList.remove('hidden');
   $('#course-title').textContent = me.course_name || '';
-  document.title = `${me.course_name || ''} · AI TA`;
+  document.title = [me.course_name, me.site_name || 'AI TA'].filter(Boolean).join(' · ');
   const student = me.role === 'student';
   $('#user-label').textContent = student ? me.name : 'Course staff (testing, no budget)';
   $('#user-avatar').textContent = student ? initials(me.name) : '';

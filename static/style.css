@@ -61,6 +61,7 @@ label > input, label > textarea, label > select { margin-top: 4px; color: var(--
 .login-wrap { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px; }
 .login-card { width: 100%; max-width: 420px; padding: 28px; }
 .login-card h1 { margin: 0 0 2px; font-size: 24px; }
+.login-term { font-size: 12px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; color: var(--primary); margin-bottom: 6px; }
 .login-card form { display: grid; gap: 14px; margin-top: 18px; }
 .segmented { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; background: #eef0f5; border-radius: 10px; margin-top: 18px; }
 .segmented button { border: none; background: transparent; padding: 8px; border-radius: 8px; color: var(--muted); }
