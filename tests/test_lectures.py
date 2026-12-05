@@ -95,6 +95,14 @@ def test_lectures_render_without_api_key(client):
     img = client.get(f"/api/slides/{digest}/2.jpg")
     assert img.status_code == 200 and img.headers["content-type"] == "image/jpeg" and img.content[:2] == b"\xff\xd8"
     assert client.get(f"/api/slides/{digest}/3.jpg").status_code == 404
+    # the small pictures for the list of slides: made on first request, 320 px wide, much lighter
+    thumb = client.get(f"/api/slides/{digest}/thumbs/2.jpg")
+    assert thumb.status_code == 200 and thumb.headers["content-type"] == "image/jpeg"
+    from PIL import Image
+    assert Image.open(io.BytesIO(thumb.content)).width == 320 and len(thumb.content) < len(img.content)
+    assert client.get(f"/api/slides/{digest}/thumbs/2.jpg").content == thumb.content          # kept, not remade
+    assert client.get(f"/api/slides/{digest}/thumbs/3.jpg").status_code == 404
+    assert client.get("/api/slides/not-a-hash/thumbs/1.jpg").status_code == 404
     assert client.get("/api/slides/not-a-hash/1.jpg").status_code == 404
     assert client.get(f"/api/slides/{digest}/notes").json() == {"pages": {}, "questions": {}}
     client.post("/api/logout")

@@ -1063,6 +1063,16 @@ async def slide_image(digest: str, page: int, request: Request):
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=604800, immutable"})
 
 
+@app.get("/api/slides/{digest}/thumbs/{page:int}.jpg")
+async def slide_thumbnail(digest: str, page: int, request: Request):
+    """A slide's small picture, for the list of slides beside it."""
+    current_actor(request)
+    path = await asyncio.to_thread(slides.thumbnail, digest, page) if slides.valid_digest(digest) and page > 0 else None
+    if path is None:
+        raise HTTPException(404, "Slide not found.")
+    return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=604800, immutable"})
+
+
 @app.get("/api/slides/{digest}/notes")
 async def slide_notes(digest: str, request: Request):
     current_actor(request)

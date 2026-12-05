@@ -63,6 +63,27 @@ def main() -> int:
             student_login(page, "jdoe1")
             page.click(".tabs button[data-view=lectures]")
             expect(page.locator("#slide-pos")).to_have_text("1 / 3")
+
+            # ---- the list of slides beside the slide: click one to go there; it can be hidden, and that's kept
+            thumbs = page.locator("#slide-thumbs .slide-thumb")
+            expect(thumbs).to_have_count(3)
+            page.wait_for_function("() => [...document.querySelectorAll('#slide-thumbs img')].every((i) => i.naturalWidth > 0)")
+            thumbs.nth(2).click()
+            expect(page.locator("#slide-pos")).to_have_text("3 / 3")
+            expect(page.locator("#slide-thumbs .slide-thumb.active")).to_have_attribute("data-page", "3")
+            page.keyboard.press("ArrowLeft")
+            expect(page.locator("#slide-thumbs .slide-thumb.active")).to_have_attribute("data-page", "2")
+            assert page.evaluate("document.activeElement.dataset.page") == "2"        # focus moved with the page
+            page.screenshot(path=str(SHOTS / "33-slide-list.png"))
+            page.click("#slide-thumbs-toggle")
+            expect(page.locator("#slide-thumbs")).to_be_hidden()
+            page.reload()
+            expect(page.locator("#slide-pos")).to_have_text("2 / 3")
+            expect(page.locator("#slide-thumbs")).to_be_hidden()
+            page.click("#slide-thumbs-toggle")
+            expect(page.locator("#slide-thumbs")).to_be_visible()
+            thumbs.first.click()
+            expect(page.locator("#slide-pos")).to_have_text("1 / 3")
             chat = page.locator("#slide-chat")
             ask = lambda q: (page.fill("#slide-chat-input", q), page.click("#slide-ask-btn"))  # noqa: E731
 

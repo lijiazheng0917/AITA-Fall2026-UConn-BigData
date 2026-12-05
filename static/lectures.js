@@ -25,6 +25,41 @@ const Lectures = (() => {
     return `/api/slides/${current.hash}/${n}.jpg`;
   }
 
+  // ---------------------------------------------------------------- the list of slides, like PowerPoint's
+
+  function renderThumbs() {
+    $('#slide-thumbs').replaceChildren(...Array.from({ length: current.pages }, (_, i) => el('button', {
+      type: 'button', class: 'slide-thumb', dataset: { page: i + 1 }, title: `Slide ${i + 1}`, 'aria-label': `Slide ${i + 1}`,
+      onclick: () => show(i + 1),
+    }, el('span', { class: 'slide-thumb-no' }, String(i + 1)),
+    el('img', { src: `/api/slides/${current.hash}/thumbs/${i + 1}.jpg`, alt: '', loading: 'lazy', decoding: 'async' }))));
+  }
+
+  /** Highlight the slide on screen in the list, and scroll the list (only the list) to keep it in view. */
+  function markThumb() {
+    const box = $('#slide-thumbs');
+    const thumb = box.querySelector(`.slide-thumb[data-page="${page}"]`);
+    box.querySelectorAll('.slide-thumb.active').forEach((t) => t.classList.remove('active'));
+    if (!thumb) return;
+    thumb.classList.add('active');
+    if (box.contains(document.activeElement)) thumb.focus({ preventScroll: true });   // keyboard focus follows the page
+    if (getComputedStyle(box).flexDirection === 'row') {          // a phone: the list is a row
+      const left = thumb.offsetLeft, right = left + thumb.offsetWidth;
+      if (left < box.scrollLeft) box.scrollLeft = left - 8;
+      else if (right > box.scrollLeft + box.clientWidth) box.scrollLeft = right - box.clientWidth + 8;
+    } else {
+      const top = thumb.offsetTop, bottom = top + thumb.offsetHeight;
+      if (top < box.scrollTop) box.scrollTop = top - 8;
+      else if (bottom > box.scrollTop + box.clientHeight) box.scrollTop = bottom - box.clientHeight + 8;
+    }
+  }
+
+  function setThumbsShown(shown) {
+    $('#lectures-view').classList.toggle('no-thumbs', !shown);
+    $('#slide-thumbs-toggle').setAttribute('aria-pressed', String(shown));
+    if (shown) markThumb();
+  }
+
   // ---------------------------------------------------------------- deck list
 
   function renderList() {
@@ -55,6 +90,7 @@ const Lectures = (() => {
     $('#deck-title').textContent = deck.title;
     notes = {};
     questions = {};
+    renderThumbs();
     show(pageNum || saved[deck.hash] || 1, options);
     let data = {};
     try { data = await api(`/api/slides/${deck.hash}/notes`); } catch { /* no notes */ }
@@ -96,6 +132,7 @@ const Lectures = (() => {
     $('#slide-pos').textContent = `${page} / ${current.pages}`;
     $('#slide-prev').disabled = page <= 1;
     $('#slide-next').disabled = page >= current.pages;
+    markThumb();
     renderNotes();
     $('#slide-notes').scrollTop = 0;
     for (const m of [page + 1, page - 1]) {          // preload neighbours for snappy paging
@@ -197,6 +234,13 @@ const Lectures = (() => {
     onQuota = options.onQuota || onQuota;
     try { saved = JSON.parse(localStorage.getItem(storageKey) || '{}') || {}; } catch { saved = {}; }
 
+    setThumbsShown(saved.layout?.thumbs !== false);
+    $('#slide-thumbs-toggle').addEventListener('click', () => {
+      const shown = $('#lectures-view').classList.contains('no-thumbs');
+      saved.layout = { ...(saved.layout || {}), thumbs: shown };
+      save();
+      setThumbsShown(shown);
+    });
     $('#slide-prev').addEventListener('click', () => show(page - 1));
     $('#slide-next').addEventListener('click', () => show(page + 1));
     document.addEventListener('keydown', (ev) => {

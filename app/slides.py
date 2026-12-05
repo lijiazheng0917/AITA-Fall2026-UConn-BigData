@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import re
+import tempfile
 from pathlib import Path
 from typing import Callable
 
@@ -103,6 +104,29 @@ def render_deck(path: Path, digest: str) -> int:
         pdf.close()
     marker.write_text(json.dumps({"pages": count}))
     return count
+
+
+THUMB_WIDTH = 320   # sharp at the ~150 px the slide list shows them, on a high-density screen too
+
+
+def thumbnail(digest: str, page: int) -> Path | None:
+    """A small copy of a slide's picture for the list of slides, made from it the first time it's asked for
+    (about a seventh of the size). None if there's no such slide."""
+    from PIL import Image
+
+    d = deck_dir(digest)
+    thumb = d / f"{page}.thumb.jpg"
+    if thumb.is_file():
+        return thumb
+    full = d / f"{page}.jpg"
+    if not full.is_file():
+        return None
+    with Image.open(full) as image:
+        image.thumbnail((THUMB_WIDTH, THUMB_WIDTH * 4))
+        with tempfile.NamedTemporaryFile(dir=d, suffix=".tmp", delete=False) as tmp:   # two requests may race
+            image.convert("RGB").save(tmp, "JPEG", quality=72, optimize=True)
+    os.replace(tmp.name, thumb)
+    return thumb
 
 
 def load_notes(digest: str) -> dict:

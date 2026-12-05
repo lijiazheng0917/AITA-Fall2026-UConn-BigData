@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
   <link rel="stylesheet" href="/static/vendor/highlight/github.min.css">
   <link rel="stylesheet" href="/static/vendor/codemirror/codemirror.css">
-  <link rel="stylesheet" href="/static/style.css?v=20">
+  <link rel="stylesheet" href="/static/style.css?v=21">
 </head>
 <body>
   <!-- ============ sign in ============ -->
@@ -87,14 +87,18 @@
       <aside id="deck-list" class="deck-list"></aside>
       <main class="slide-main">
         <div class="slide-toolbar">
+          <button type="button" id="slide-thumbs-toggle" class="ghost small" aria-pressed="true" title="Show or hide the list of slides">Thumbnails</button>
           <button type="button" id="slide-prev">← Previous</button>
           <span id="slide-pos" class="slide-pos"></span>
           <button type="button" id="slide-next">Next →</button>
           <span class="spacer"></span>
           <span id="deck-title" class="muted small"></span>
         </div>
-        <div class="slide-stage"><img id="slide-img" alt=""></div>
-        <div class="muted small slide-hint">Tip: use the ← and → keys to turn pages.</div>
+        <div class="slide-body">
+          <div id="slide-thumbs" class="slide-thumbs" aria-label="Slides"></div>
+          <div class="slide-stage"><img id="slide-img" alt=""></div>
+        </div>
+        <div class="muted small slide-hint">Tip: use the ← and → keys to turn pages, or click a slide on the left.</div>
       </main>
       <aside id="slide-side" class="slide-side">
         <div id="side-resizer" class="col-resizer" role="separator" aria-orientation="vertical" title="Drag to make this panel wider or narrower (double-click to reset)"></div>
@@ -217,7 +221,7 @@
   <script src="/static/vendor/codemirror/comment.js"></script>
   <script src="/static/common.js?v=12"></script>
   <script src="/static/practice.js?v=7"></script>
-  <script src="/static/lectures.js?v=9"></script>
+  <script src="/static/lectures.js?v=10"></script>
   <script src="/static/assignments.js?v=11"></script>
   <script src="/static/profile.js?v=4"></script>
   <script src="/static/app.js?v=14"></script>
