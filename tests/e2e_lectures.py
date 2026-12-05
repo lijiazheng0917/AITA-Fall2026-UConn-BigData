@@ -169,6 +169,7 @@ def main() -> int:
             # ---- following a citation inside the slide panel's own chat turns the page but keeps the chat
             ask("Where does gradient descent take a step?")
             expect(page.locator("#slide-ask-btn")).to_be_enabled(timeout=15000)   # the sources come with the end
+            expect(chat.locator(".msg.assistant .rating").last).to_be_visible()    # 👍 / 👎 here too
             cards = chat.locator(".slide-card")
             expect(cards.first).to_be_visible()
             here = int(page.locator("#slide-pos").inner_text().split(" / ")[0])

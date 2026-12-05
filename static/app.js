@@ -282,7 +282,7 @@ async function openConversation(id) {
     box.replaceChildren();
     for (const m of conv.messages) {
       if (m.role === 'user') addUserMessage(box, m.content);
-      else finishAssistant(addAssistantMessage(box), m.content, m.sources, m.status, null);
+      else finishAssistant(addAssistantMessage(box), m.content, m.sources, m.status, null, m);
     }
     $('#messages').scrollTop = $('#messages').scrollHeight;
     loadConversations();

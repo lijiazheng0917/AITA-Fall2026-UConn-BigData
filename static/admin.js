@@ -54,6 +54,7 @@ TAB_RENDERERS.overview = async function renderOverview() {
     ['Slide notes (one-time)', money(d.notes_cost_usd, 4)],
     ['Sum of all budgets', money(d.total_budget_usd)],
     ['Feedback received', d.feedback],
+    ['Answers rated 👍 / 👎', `${d.thumbs_up} / ${d.thumbs_down}` + (d.thumbs_down_new ? ` (${d.thumbs_down_new} new 👎)` : '')],
   ];
   const key = d.openrouter_key;
   const keyLines = [];
@@ -626,14 +627,53 @@ async function viewSubmission(id) {
 
 // ================================================================== feedback
 
+/** One answer a student marked 👎: who, their reason and note, the question, the answer and what it was given. */
+function ratedAnswer(r, onSeen) {
+  const answer = el('div', { class: 'md' });
+  answer.innerHTML = renderMarkdown(r.answer || '');
+  const seen = el('input', { type: 'checkbox', checked: r.seen });
+  seen.addEventListener('change', async () => {
+    try {
+      await call(`/api/admin/ratings/${r.id}/seen`, { method: 'PUT', body: { seen: seen.checked } });
+      r.seen = seen.checked;
+      item.classList.toggle('seen', seen.checked);
+      onSeen();
+    }
+    catch (err) { toast(err.message, true); seen.checked = !seen.checked; }
+  });
+  const item = el('div', { class: 'feedback-item rated-answer' + (r.seen ? ' seen' : '') },
+    el('div', { class: 'meta' }, '👎 ', formatTime(r.rated_at), ' · ', r.is_staff ? 'Staff test' : (r.name ? `${r.name} (${r.student_no})` : 'Removed student'),
+      r.reason ? ` · ${r.reason}` : ''),
+    r.note ? el('div', { class: 'content' }, r.note) : null,
+    el('div', { class: 'rated-question' }, el('span', { class: 'muted' }, 'Question: '), r.question),
+    el('details', {}, el('summary', {}, 'The answer, and the excerpts it was given'), answer,
+      el('ul', { class: 'muted small' }, r.sources.map((s) => el('li', {}, s)))),
+    el('div', { class: 'form-row' },
+      el('button', { type: 'button', class: 'small', onclick: async () => { await showTab('conversations'); await openConversation(r.conversation_id); } }, 'Open the conversation'),
+      el('label', { class: 'checkbox' }, seen, ' Looked at')));
+  return item;
+}
+
 TAB_RENDERERS.feedback = async function renderFeedback() {
-  const items = await call('/api/admin/feedback');
+  const [items, rated] = await Promise.all([call('/api/admin/feedback'), call('/api/admin/ratings')]);
   const list = items.map((f) => el('div', { class: 'feedback-item' },
     el('div', { class: 'meta' }, formatTime(f.created_at), ' · ',
       f.anonymous ? 'Anonymous' : (f.name ? `${f.name} (${f.student_no})` : 'Removed student')),
     el('div', { class: 'content' }, f.content)));
-  content().replaceChildren(panel(`Student feedback (${items.length})`,
-    list.length ? el('div', {}, list) : el('p', { class: 'muted' }, 'No feedback yet.')));
+  const ratedPanel = panel('',
+    el('p', { class: 'muted small' }, 'Students can mark any answer 👍 or 👎 and say what was wrong. Tick "Looked at" once you\'ve checked one.'),
+    rated.length ? el('div', {}, rated.map((r) => ratedAnswer(r, count))) : el('p', { class: 'muted' }, 'None yet.'));
+  const heading = el('h2');
+  ratedPanel.prepend(heading);
+  function count() {
+    const fresh = rated.filter((r) => !r.seen).length;
+    heading.textContent = `Answers marked 👎 (${rated.length}${fresh ? `, ${fresh} new` : ''})`;
+  }
+  count();
+  content().replaceChildren(
+    ratedPanel,
+    panel(`Student feedback (${items.length})`,
+      list.length ? el('div', {}, list) : el('p', { class: 'muted' }, 'No feedback yet.')));
 };
 
 // ================================================================== conversations
@@ -687,6 +727,10 @@ async function openConversation(id) {
         body);
       if (m.content) renderAnswer(body, m.content, m.sources);
       else body.textContent = '(empty)';
+      if (m.rating) {
+        const why = [RATING_REASONS.find(([v]) => v === m.rating_reason)?.[1], m.rating_note].filter(Boolean).join(': ');
+        box.append(el('div', { class: 'rating-badge' + (m.rating < 0 ? ' down' : '') }, m.rating > 0 ? '👍 Marked helpful' : '👎 Marked wrong or not helpful', why ? ` · ${why}` : ''));
+      }
       return box;
     });
     content().replaceChildren(panel(c.title || 'Conversation',

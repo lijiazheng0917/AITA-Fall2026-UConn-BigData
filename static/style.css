@@ -190,6 +190,25 @@ details.source[open] > summary.source-row { border-bottom-left-radius: 0; border
 .slide-card-open { color: var(--primary); }
 .slide-card:hover .slide-card-open { text-decoration: underline; }
 .slide-card.flash { border-color: #f5c84c; box-shadow: 0 0 0 3px #fff3c4; }
+/* 👍 / 👎 under an answer */
+.rating { margin-top: 8px; }
+.rating-row { display: flex; align-items: center; gap: 4px; }
+.rate-btn { padding: 2px 8px; font-size: 15px; line-height: 1.4; border-color: transparent; background: transparent; filter: grayscale(1); opacity: .65; }
+.rate-btn:hover { background: #f1f4fa; border-color: var(--border); filter: none; opacity: 1; }
+.rate-btn.on { background: var(--primary-soft); border-color: #93b4f5; filter: none; opacity: 1; }
+.rating-thanks { font-size: 12.5px; color: var(--muted); margin-left: 6px; }
+.rating-form { display: grid; gap: 8px; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: #fbfcfe; }
+.rating-reasons { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; }
+.rating-reason { display: inline-flex; align-items: center; gap: 5px; }
+.rating-reason input { width: auto; margin: 0; }
+.rating-form textarea { min-height: 52px; font-size: 13.5px; }
+.rating-form-actions { display: flex; gap: 8px; }
+/* admin: answers students marked 👎, and the vote shown in a conversation */
+.rated-answer .rated-question { margin: 6px 0; }
+.rated-answer.seen { opacity: .6; }
+.rating-badge { margin-top: 8px; font-size: 13px; color: var(--ok); }
+.rating-badge.down { color: var(--danger); }
+
 /* a cited slide shown large over the page (common.js showSlides) */
 .lightbox { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; padding: 24px; background: rgba(15, 23, 42, .72); }
 .lightbox-panel { width: min(1120px, 100%); max-height: 100%; display: flex; flex-direction: column; overflow: hidden; background: #fff; border-radius: 12px; box-shadow: 0 24px 64px rgba(0, 0, 0, .35); }
