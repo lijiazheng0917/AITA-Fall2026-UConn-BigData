@@ -1800,6 +1800,19 @@ async def admin_conversations(request: Request, limit: int = 50, offset: int = 0
     return {"items": items, "has_more": len(rows) > limit}
 
 
+@app.delete("/api/admin/conversations/{conv_id}")
+async def admin_delete_conversation(conv_id: int, request: Request):
+    """Delete a conversation and its messages: a test chat, say, or one where a student pasted something private.
+    What its answers cost stays counted in the student's spending."""
+    require_staff(request)
+    with db.get_conn() as conn:
+        conn.execute("DELETE FROM messages WHERE conversation_id = ?", (conv_id,))
+        cur = conn.execute("DELETE FROM conversations WHERE id = ?", (conv_id,))
+    if cur.rowcount == 0:
+        raise HTTPException(404, "Conversation not found.")
+    return {"ok": True}
+
+
 @app.get("/api/admin/conversations/{conv_id}")
 async def admin_conversation(conv_id: int, request: Request):
     require_staff(request)

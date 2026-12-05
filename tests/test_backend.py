@@ -432,6 +432,23 @@ def test_staff_can_test_without_budget(client):
     assert client.post("/api/feedback", json={"content": "x"}).status_code == 400
 
 
+def test_staff_can_delete_a_conversation(client):
+    staff_login(client)
+    add_student(client)
+    login_student(client)
+    events = chat_events(client, "What does the learning rate control?")
+    conv_id = events[0]["conversation_id"]
+    assert client.delete(f"/api/admin/conversations/{conv_id}").status_code == 401     # not for students
+    client.post("/api/logout")
+    staff_login(client)
+    assert client.delete(f"/api/admin/conversations/{conv_id}").json() == {"ok": True}
+    assert client.get(f"/api/admin/conversations/{conv_id}").status_code == 404
+    assert client.delete(f"/api/admin/conversations/{conv_id}").status_code == 404
+    from app import db
+    with db.get_conn() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM messages WHERE conversation_id = ?", (conv_id,)).fetchone()[0] == 0
+
+
 def test_feedback_named_and_anonymous(client):
     staff_login(client)
     add_student(client)

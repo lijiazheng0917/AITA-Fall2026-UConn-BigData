@@ -691,7 +691,17 @@ async function openConversation(id) {
     });
     content().replaceChildren(panel(c.title || 'Conversation',
       el('p', {}, el('button', { type: 'button', class: 'small', onclick: () => TAB_RENDERERS.conversations() }, '← Back to the list'),
-        ' ', who(c), ' · started ', formatTime(c.created_at)),
+        ' ', who(c), ' · started ', formatTime(c.created_at), ' ',
+        el('button', {
+          type: 'button', class: 'small danger', onclick: async () => {
+            if (!confirm(`Delete this conversation and its ${c.messages.length} messages? This can't be undone.`)) return;
+            try {
+              await call(`/api/admin/conversations/${id}`, { method: 'DELETE' });
+              toast('Deleted the conversation');
+              await TAB_RENDERERS.conversations();
+            } catch (err) { toast(err.message, true); }
+          },
+        }, 'Delete')),
       ...msgs));
   } catch (err) {
     toast(err.message, true);
