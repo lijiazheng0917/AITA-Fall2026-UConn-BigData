@@ -1,8 +1,8 @@
-# AI TA
+# AI Learning System: UConn Big Data Analytics, Fall 2026
 
-An AI teaching assistant for a university course, built by the course's TA. Students sign in and find four things in one place: answers to their questions drawn from the course's own materials, the lecture slides with AI notes, their homework with feedback, and a Python notebook that runs in the browser. Every answer says where it came from, and every source opens that place: the slide, the notebook cell, the cell of their own homework.
+The AI learning system of UConn's Big Data Analytics course in Fall 2026, built by the course's TA. Students sign in and find four things in one place: answers to their questions drawn from the course's own materials, the lecture slides with AI notes, their homework with feedback, and a Python notebook that runs in the browser. Every answer says where it came from, and every source opens that place: the slide, the notebook cell, the cell of their own homework.
 
-It was built for, and is used in, a Big Data Analytics course: NumPy and pandas, machine learning, deep learning, CNNs, RNNs, GANs and LLMs, taught with slides and weekly Jupyter notebooks, with homework and exams.
+The course covers NumPy and pandas, machine learning, deep learning, CNNs, RNNs, GANs and LLMs, taught with slides and weekly Jupyter notebooks, with homework and exams. Nothing in the code is tied to it, though: the course name, the school and term, and the site's name are settings, so another course can use it as it is.
 
 Because it holds students' work, grades and questions, much of the design is about privacy: what the AI is allowed to see, who can see whose data, and what leaves the server. See [Privacy and safety](#privacy-and-safety).
 
