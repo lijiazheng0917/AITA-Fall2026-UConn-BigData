@@ -961,5 +961,17 @@ const Practice = (() => {
     flashTarget(cell.node);
   }
 
-  return { start, openNotebookData, reveal };
+  /** Code from an AI answer ("Try it"): a new cell below the selected one in the open notebook, selected but not run,
+      so the student runs it, ideally after predicting what it prints. With nothing open yet, the usual first
+      notebook opens (the last one used, or a new one). */
+  async function insertCode(code) {
+    await startup;
+    const cell = addCell('code', code.replace(/\s+$/, ''), selected);
+    cell.node.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    flashTarget(cell.node);
+    toast('Added as a new cell. Press Shift + Enter to run it.');
+  }
+
+  // flush: save a change made in the last moment now (the autosave waits a little), e.g. before signing out
+  return { start, openNotebookData, reveal, insertCode, flush: save };
 })();

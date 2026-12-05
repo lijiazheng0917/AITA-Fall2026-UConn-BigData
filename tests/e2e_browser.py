@@ -347,6 +347,30 @@ def main() -> int:
             expect(nb_list.locator(".deck-item.active")).to_contain_text("Data cleaning", timeout=10000)
             expect(page.locator(".cell").first).to_have_class(re.compile(r"\bselected\b"))
 
+            # ---- "Try it" on a Python code block in an answer: a new cell in Python practice, selected, not run
+            page.click(".tabs button[data-view=chat]")
+            last_answer = page.locator("#messages .msg.assistant").last
+            expect(last_answer.locator("pre")).to_have_count(2)                # the code, and what it prints
+            expect(last_answer.locator(".try-btn")).to_have_count(1)           # only on the Python one
+            before = page.locator(".cell").count()
+            last_answer.locator(".try-btn").click()
+            expect(page.locator("#practice-view")).to_be_visible()
+            expect(page.locator(".cell")).to_have_count(before + 1)
+            new_cell = page.locator(".cell.selected")
+            expect(new_cell.locator(".CodeMirror")).to_contain_text("np.arange(5) ** 2")
+            expect(new_cell.locator(".out-text")).to_have_count(0)            # it isn't run for her
+            expect(page.locator("#toast")).to_contain_text("Press Shift + Enter")
+            first_new = page.evaluate("[...document.querySelectorAll('.cell')].findIndex((c) => c.classList.contains('selected'))")
+            shot("07c-try-it")
+            # from the AI panel beside the notebook: it goes below the selected cell, and the page stays
+            page.fill("#ai-input", "Show me a short example")
+            page.click("#ai-ask")
+            expect(page.locator("#ai-ask")).to_be_enabled(timeout=15000)
+            page.locator("#ai-chat .msg.assistant").last.locator(".try-btn").click()
+            expect(page.locator("#practice-view")).to_be_visible()
+            expect(page.locator(".cell")).to_have_count(before + 2)
+            assert page.evaluate("[...document.querySelectorAll('.cell')].findIndex((c) => c.classList.contains('selected'))") == first_new + 1
+
             # ---- admin sees the conversation and feedback
             page.click("#logout-btn")
             page.wait_for_url(BASE + "/")
@@ -355,7 +379,7 @@ def main() -> int:
             page.click("#staff-form button[type=submit]")
             page.wait_for_url(BASE + "/admin")
             page.click("#admin-tabs button[data-tab=conversations]")
-            expect(page.locator("table.data tbody tr")).to_have_count(5)   # staff test, student chats, slide and code questions
+            expect(page.locator("table.data tbody tr")).to_have_count(6)   # staff test, student chats, slide and code questions
             page.locator("table.data tbody tr", has_text="Which week").click()
             expect(page.locator(".log-msg.user").first).to_contain_text("Which week is the midterm")
             # The attached files are recorded by name only; the image itself isn't kept.

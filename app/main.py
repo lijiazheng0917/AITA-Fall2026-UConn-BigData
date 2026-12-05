@@ -596,6 +596,8 @@ async def _mock_answer(sources: list[dict[str, Any]]) -> AsyncIterator[str]:
         text += "\n".join(f"- {s['source']}, {s['location']} [{s['n']}]" for s in sources[:3])
     else:
         text += "I couldn't find anything relevant in the course materials."
+    text += ("\n\nAnswers can include code to try in Python practice, like this:\n\n```python\nimport numpy as np\n"
+             "np.arange(5) ** 2\n```\n\nwhich prints:\n\n```\narray([ 0,  1,  4,  9, 16])\n```")
     text += "\n\nOnce an API key is configured, real answers will appear here."
     for i in range(0, len(text), 8):
         yield text[i:i + 8]
