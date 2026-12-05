@@ -220,6 +220,9 @@ def test_exam_questions_answers_and_release(client, fake_model):
     view = client.get(f"/api/assignments/{aid}").json()
     assert view["mode"] == "exam" and all(q["answer"] is None for q in view["questions"])
     assert chat(client, "Q1?", assignment={"id": aid, "qno": 1})[0] == 403
+    split_question = "What do x1 and x2 come out as after np.split?"
+    status, events = chat(client, split_question)                      # on Ask: unreleased exams aren't searched
+    assert status == 200 and not any(s["source"].startswith("Midterm") for s in events[0]["sources"])
     client.post("/api/logout")
     staff_login(client)
     client.patch(f"/api/admin/assignments/{aid}", json={"released": True})
@@ -229,6 +232,25 @@ def test_exam_questions_answers_and_release(client, fake_model):
     status, events = chat(client, "why is x1 [1]?", assignment={"id": aid, "qno": 1})
     assert status == 200 and events[0]["sources"][0]["source"] == "Midterm — Q1"
     assert [s["link"] for s in events[0]["sources"][:2]] == [{"type": "assignment", "id": aid, "title": "Midterm", "qno": 1}] * 2
+
+    # Once released, a question on Ask finds the exam question it's about, with its model answer
+    status, events = chat(client, split_question)
+    q1 = next(s for s in events[0]["sources"] if s["source"] == "Midterm — Q1")
+    assert q1["link"] == {"type": "assignment", "id": aid, "title": "Midterm", "qno": 1} and "Model answer" in q1["snippet"]
+    assert "questions from an exam that is over" in fake_model[-1]
+    assert not any(s["source"] == "Midterm — Q2" for s in events[0]["sources"])         # not the unrelated one
+
+    # Asking how they did brings in their score, which is only a total
+    client.post("/api/logout")
+    staff_login(client)
+    r = client.post(f"/api/admin/assignments/{aid}/grades", files=[("files", ("midterm.csv", b"Student ID,Score / 15\n2024001,12.5\n", "text/csv"))])
+    assert r.status_code == 200, r.text
+    login_student(client)
+    status, events = chat(client, "What did I get wrong on the midterm?")
+    first = events[0]["sources"][0]
+    assert first["source"] == "Midterm — your score" and "12.5 / 15" in first["snippet"] and "Only the total" in first["snippet"]
+    status, events = chat(client, "What is mean pooling?")                         # not about how they did
+    assert not any(s["source"] == "Midterm — your score" for s in events[0]["sources"])
 
 
 def test_long_outputs_never_hide_later_cells():

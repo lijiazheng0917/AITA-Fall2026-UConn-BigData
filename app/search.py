@@ -27,6 +27,7 @@ log = logging.getLogger("aita.search")
 
 _TOKEN = re.compile(r"[A-Za-z0-9_]+|[㐀-䶿一-鿿豈-﫿]+")
 _CAMEL = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|[0-9]+")
+_HYPHENATED = re.compile(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+")
 STOPWORDS = {
     "a", "an", "the", "and", "or", "but", "if", "then", "else", "of", "to", "in", "on", "at", "by",
     "for", "with", "from", "as", "is", "are", "was", "were", "be", "been", "it", "its", "this", "that",
@@ -51,6 +52,9 @@ def tokenize(text: str) -> list[str]:
         parts = [p.lower() for piece in word.split("_") for p in _CAMEL.findall(piece)]
         if len(parts) > 1:
             tokens.extend(p for p in parts if len(p) > 1 and p not in STOPWORDS)
+    # A hyphenated term is also one word: "k-means" -> "kmeans", which is how code spells it (KMeans); otherwise
+    # "k" would be dropped and only the common word "means" would be left to match.
+    tokens.extend(m.group().replace("-", "").lower() for m in _HYPHENATED.finditer(text))
     return tokens
 
 

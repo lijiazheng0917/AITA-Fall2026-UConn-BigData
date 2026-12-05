@@ -459,6 +459,44 @@ OWN_WORK_SPECIFIC = 1.1     # about one distinctive word matched: enough for que
 OWN_WORK_MIN_SCORE = 1.8    # about two: needed for other questions
 
 
+# A question about how the student did on an exam ("what did I get wrong on the midterm?") also gets their score.
+EXAM_WORD = re.compile(r"\b(?:exam|midterm|test)s?\b", re.I)
+HOW_THEY_DID = re.compile(r"\b(?:wrong|los[te]|scored?|scores|grades?|points?|mistakes?|missed|did i|my result)\b", re.I)
+
+
+def exam_hits(query: str, student_id: int | None, preview: bool = False) -> list[search.Hit]:
+    """Questions of exams that are over, with their model answers, that relate to the question (often none).
+
+    Only exams whose answers are released and that students can see (a test account sees the rest too):
+    students already see these in Assignments. For a question about the student's own exam, also their score,
+    which is only a total: nothing records which questions lost points.
+    """
+    shown = "" if preview else " AND a.visible = 1 AND a.released = 1"
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            "SELECT a.id, a.title, q.qno, q.question, q.answer FROM exam_questions q JOIN assignments a ON a.id = q.assignment_id "
+            "WHERE a.kind = 'exam' AND q.answer_state = 'done' AND q.answer IS NOT NULL" + shown +
+            " ORDER BY a.position, a.id, q.qno").fetchall()
+        scores = conn.execute(
+            "SELECT a.id, a.title, g.details FROM grades g JOIN assignments a ON a.id = g.assignment_id "
+            "WHERE a.kind = 'exam' AND g.student_id = ?" + shown, (student_id,)).fetchall() if student_id else []
+    docs = [(f"{r['title']} — Q{r['qno']}", "question and model answer", f"{r['question']}\n\nModel answer:\n{r['answer']}",
+             {"type": "assignment", "id": r["id"], "title": r["title"], "qno": r["qno"]}) for r in rows]
+    hits = search.best_matches(query, docs, 2, OWN_WORK_MIN_SCORE)
+    if scores and EXAM_WORD.search(query) and HOW_THEY_DID.search(query):
+        from .grades import score_of
+        for r in scores:
+            got = score_of(r["details"])
+            if got and got.get("score") is not None:
+                total = f" / {got['out_of']:g}" if got.get("out_of") else ""
+                text = (f"The student's {r['title']} score: {got['score']:g}{total}. Only the total is recorded: there is no "
+                        f"record of which questions lost points (the course staff have that). The questions and model "
+                        f"answers are in Assignments.")
+                hits.insert(0, search.Hit(f"{r['title']} — your score", "total", text, 0.0,
+                                          {"type": "assignment", "id": r["id"], "title": r["title"]}))
+    return hits
+
+
 def own_work_hits(student_id: int, query: str, preview: bool = False) -> list[search.Hit]:
     """Excerpts of the student's own homework that relate to their question (often none)."""
     docs = own_work(student_id, preview)

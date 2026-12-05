@@ -651,6 +651,12 @@ async def _sse(queue: asyncio.Queue) -> AsyncIterator[str]:
         yield "data: " + json.dumps(item, ensure_ascii=False) + "\n\n"
 
 
+EXAM_NOTE = (
+    "(Excerpts named like \"Midterm — Q7\" are questions from an exam that is over, with the course staff's model "
+    "answers; students can see them in Assignments, so you may discuss them in full. If there is an excerpt with the "
+    "student's exam score, it is only a total: say plainly that there's no record here of which questions lost points.)")
+
+
 OWN_WORK_NOTE = (
     '(Excerpts marked "your submission" or "AI feedback on your work" are from this student\'s own homework, which is '
     "closed and already submitted, so you may explain the correct approach in full. Use them only when they help answer "
@@ -753,14 +759,20 @@ async def chat(body: ChatIn, request: Request):
         own_hits = []   # the student's own homework, when it relates to the question
         if actor.student is not None and not body.assignment:
             own_hits = await asyncio.to_thread(assignments.own_work_hits, actor.student["id"], query, actor.preview)
-        hits = pinned + focus_hits + own_hits + await index_manager.search(
-            query, max(2, config.RETRIEVAL_TOP_K - len(focus_hits) - len(pinned) - len(own_hits)), exclude)
+        exam_hits = []  # questions of exams that are over, with model answers (and the student's score if they ask)
+        if not body.assignment and not body.code:
+            exam_hits = await asyncio.to_thread(assignments.exam_hits, query,
+                                                actor.student["id"] if actor.student is not None else None, actor.preview)
+        hits = pinned + focus_hits + own_hits + exam_hits + await index_manager.search(
+            query, max(2, config.RETRIEVAL_TOP_K - len(focus_hits) - len(pinned) - len(own_hits) - len(exam_hits)), exclude)
         asked = f"{pin_note}\n{question}" if pin_note else question
         if body.focus:
             where_note = ", shown as excerpt [1]" if focus_hits else ""
             asked = f"(The student is looking at page {body.focus.page} of {body.focus.source}{where_note}.)\n{question}"
         if own_hits:
             asked = OWN_WORK_NOTE + "\n" + asked
+        if exam_hits:
+            asked = EXAM_NOTE + "\n" + asked
         messages = [{"role": "system", "content": prompts.system_prompt(s.system_prompt, s.course_name)}]
         for h in history:
             messages.append({"role": h["role"], "content": h["content"][: config.HISTORY_MESSAGE_CHARS]})

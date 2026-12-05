@@ -116,6 +116,9 @@ def test_tokenize_english_code_and_chinese():
     assert "read_csv" in toks and "read" in toks and "csv" in toks
     assert "dataframe" in toks and "frame" in toks
     assert "the" not in toks
+    # a hyphenated term is also one word, so "k-means" finds code that says KMeans, and "t-SNE" finds TSNE
+    assert "kmeans" in tokenize("utilities of k-means") and "kmeans" in tokenize("KMeans(n_clusters=3)")
+    assert "tsne" in tokenize("t-SNE plot")
 
 
 def test_parse_sse_lines_usage_and_errors():
