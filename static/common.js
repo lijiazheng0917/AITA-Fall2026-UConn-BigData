@@ -581,13 +581,63 @@ function addAssistantMessage(container) {
   return body;
 }
 
-function finishAssistant(body, text, sources, status, error) {
+/** `saved`: the answer as stored ({ id, rating, rating_reason, rating_note }), so the student can vote on it. */
+function finishAssistant(body, text, sources, status, error, saved = null) {
   if (text) renderAnswer(body, text, sources);
   else body.replaceChildren();
   const bubble = body.parentElement;
   if (status === 'truncated') bubble.append(el('div', { class: 'note muted' }, '(The answer hit the length limit and was cut off.)'));
   if (error) bubble.append(el('div', { class: 'note error' }, error));
   else if (status === 'error' && !text) bubble.append(el('div', { class: 'note error' }, 'This answer failed.'));
+  if (saved && saved.id && text && status !== 'error') bubble.append(ratingBar(saved));
+}
+
+const RATING_REASONS = [['incorrect', 'Incorrect'], ['no_materials', "Didn't use the course materials"], ['unclear', 'Unclear'], ['other', 'Other']];
+
+/** 👍 / 👎 under an answer: one vote, which the student can change or take back (by clicking it again). A 👎 counts
+    at once, and then asks, optionally, what was wrong; course staff see the thumbs-down answers on the admin page. */
+function ratingBar(saved) {
+  let rating = saved.rating || 0;
+  const up = el('button', { type: 'button', class: 'rate-btn', title: 'Helpful', 'aria-label': 'Helpful' }, '👍');
+  const down = el('button', { type: 'button', class: 'rate-btn', title: 'Wrong or not helpful', 'aria-label': 'Wrong or not helpful' }, '👎');
+  const thanks = el('span', { class: 'rating-thanks' });
+  const note = el('textarea', { rows: 2, maxlength: 1000, placeholder: 'What was wrong? (optional)' });
+  const reasons = el('div', { class: 'rating-reasons' }, RATING_REASONS.map(([value, label]) => el('label', { class: 'rating-reason' },
+    el('input', { type: 'radio', name: `why-${saved.id}`, value, checked: saved.rating_reason === value }), label)));
+  note.value = saved.rating_note || '';
+  const form = el('div', { class: 'rating-form hidden' }, reasons, note,
+    el('div', { class: 'rating-form-actions' },
+      el('button', { type: 'button', class: 'small primary', onclick: () => vote(-1, true) }, 'Send'),
+      el('button', { type: 'button', class: 'small ghost', onclick: () => form.classList.add('hidden') }, 'Close')));
+  const show = () => {
+    up.classList.toggle('on', rating === 1);
+    down.classList.toggle('on', rating === -1);
+    up.setAttribute('aria-pressed', String(rating === 1));
+    down.setAttribute('aria-pressed', String(rating === -1));
+  };
+  async function vote(value, withNote = false) {
+    const reason = withNote ? form.querySelector('input[type=radio]:checked')?.value : undefined;
+    try {
+      const r = await api(`/api/messages/${saved.id}/rating`, { method: 'PUT', body: {
+        rating: value, reason: reason || null, note: withNote ? note.value : null,
+      } });
+      rating = r.rating || 0;
+      show();
+      if (rating === -1 && !withNote) {
+        form.classList.remove('hidden');
+        thanks.textContent = '';
+      } else {
+        form.classList.add('hidden');
+        thanks.textContent = rating === 1 ? 'Thanks!' : rating === -1 ? 'Thanks, the course staff will take a look.' : '';
+      }
+    } catch (err) {
+      toast(err.message, true);
+    }
+  }
+  up.addEventListener('click', () => vote(rating === 1 ? 0 : 1));
+  down.addEventListener('click', () => vote(rating === -1 ? 0 : -1));
+  show();
+  return el('div', { class: 'rating' }, el('div', { class: 'rating-row' }, up, down, thanks), form);
 }
 
 /** Stream one question into `container`; returns { ok, conversationId, quota }. */
@@ -603,7 +653,10 @@ async function askInto(container, payload, { scroller = null, onSettled = () => 
   let quota = null;
   let pending = false;
   let settled = false;      // the final answer (with clickable citations) is on the page: no more partial redraws
-  const finish = (status, error) => { settled = true; finishAssistant(body, answer, sources, status, error); };
+  const finish = (status, error, id = null) => {
+    settled = true;
+    finishAssistant(body, answer, sources, status, error, id ? { id } : null);
+  };
   try {
     const finished = await streamChat(payload, {
       onMeta: (s, id) => { sources = s; conversationId = conversationId || id; },
@@ -619,7 +672,7 @@ async function askInto(container, payload, { scroller = null, onSettled = () => 
           if (stick) toBottom();
         });
       },
-      onDone: (ev) => { quota = ev.quota; finish(ev.status, ev.error); },
+      onDone: (ev) => { quota = ev.quota; finish(ev.status, ev.error, ev.message_id); },
     });
     if (!finished) finish('error', 'The connection dropped. Reload the page to see the full answer.');
     return { ok: finished, conversationId, quota };

@@ -155,6 +155,26 @@ def main() -> int:
             expect(page.locator(".conv-item")).to_have_count(1)
             shot("06-student-chat")
 
+            # ---- 👍 / 👎 on an answer: a 👎 asks what was wrong; the vote is kept
+            expect(page.locator("#send-btn")).to_be_enabled(timeout=15000)
+            rating = answer.locator(".rating")
+            rating.locator(".rate-btn[aria-label='Helpful']").click()
+            expect(rating.locator(".rate-btn.on")).to_have_attribute("aria-label", "Helpful")
+            expect(rating.locator(".rating-thanks")).to_have_text("Thanks!")
+            rating.locator(".rate-btn[aria-label='Wrong or not helpful']").click()
+            expect(rating.locator(".rating-form")).to_be_visible()
+            rating.locator("label", has_text="Didn't use the course materials").click()
+            rating.locator("textarea").fill("It should say week 8")
+            shot("06e-answer-thumbs-down")
+            rating.locator("button:has-text('Send')").click()
+            expect(rating.locator(".rating-thanks")).to_have_text("Thanks, the course staff will take a look.")
+            expect(rating.locator(".rating-form")).to_be_hidden()
+            page.reload()
+            expect(page.locator("#chat-view")).to_be_visible()
+            page.locator(".conv-item", has_text="Which week").click()
+            kept = page.locator("#messages .msg.assistant").first.locator(".rating")
+            expect(kept.locator(".rate-btn.on")).to_have_attribute("aria-label", "Wrong or not helpful")
+
             # ---- attaching a file and an image to a question
             page.set_input_files("#chat-form input[type=file]", [str(work / "data.csv"), str(work / "plot.png")])
             expect(page.locator("#chat-form .chip")).to_have_count(2)
@@ -229,6 +249,7 @@ def main() -> int:
             expect(ai_answer).to_contain_text("Your notebook: Untitled, cell 4")
             expect(page.locator("#ai-chat .slide-tag")).to_have_text("About cell 4")
             expect(page.locator("#ai-ask")).to_be_enabled(timeout=15000)         # finished, sources shown
+            expect(page.locator("#ai-chat .msg.assistant .rating")).to_be_visible()   # 👍 / 👎 here too
             shot("07b-practice-ask-ai")
             ai_sources = page.locator("#ai-chat .msg.assistant").last.locator(".sources")
             page.locator(".cell").first.locator(".cell-main").click()             # another cell is selected now
@@ -340,8 +361,25 @@ def main() -> int:
             # The attached files are recorded by name only; the image itself isn't kept.
             expect(page.locator(".log-msg.user").last).to_contain_text("[attached: plot.png]")
             shot("09-admin-conversation")
+            expect(page.locator(".rating-badge.down")).to_contain_text("Didn't use the course materials: It should say week 8")
             page.click("#admin-tabs button[data-tab=feedback]")
-            expect(page.locator(".feedback-item")).to_contain_text("Anonymous")
+            expect(page.locator(".feedback-item:not(.rated-answer)")).to_contain_text("Anonymous")
+            # the answer she marked 👎, with her reason and note; ticking "Looked at" sticks
+            rated = page.locator(".rated-answer")
+            expect(rated).to_have_count(1)
+            expect(rated).to_contain_text("It should say week 8")
+            expect(rated).to_contain_text("Which week is the midterm exam?")
+            expect(page.locator("h2", has_text="Answers marked")).to_have_text("Answers marked 👎 (1, 1 new)")
+            rated.locator("input[type=checkbox]").check()
+            expect(rated).to_have_class(re.compile(r"\bseen\b"))
+            expect(page.locator("h2", has_text="Answers marked")).to_have_text("Answers marked 👎 (1)")
+            shot("09b-admin-thumbs-down")
+            page.click("#admin-tabs button[data-tab=overview]")
+            expect(page.locator(".stat-grid")).to_contain_text("0 / 1")
+            page.click("#admin-tabs button[data-tab=feedback]")
+            expect(page.locator(".rated-answer input[type=checkbox]")).to_be_checked()
+            page.locator(".rated-answer button:has-text('Open the conversation')").click()
+            expect(page.locator(".log-msg.user").first).to_contain_text("Which week is the midterm")
 
             # ---- narrow screen
             page.set_viewport_size({"width": 390, "height": 800})

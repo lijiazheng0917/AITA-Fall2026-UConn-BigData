@@ -50,7 +50,12 @@ CREATE TABLE IF NOT EXISTS messages (
     completion_tokens INTEGER,
     cost_usd          REAL NOT NULL DEFAULT 0,
     status            TEXT NOT NULL DEFAULT 'ok',   -- ok | truncated | error
-    created_at        TEXT NOT NULL DEFAULT (datetime('now'))
+    created_at        TEXT NOT NULL DEFAULT (datetime('now')),
+    rating            INTEGER,             -- the student's vote on an answer: 1 = thumbs up, -1 = thumbs down
+    rating_reason     TEXT,                -- for a thumbs down: incorrect | no_materials | unclear | other
+    rating_note       TEXT,
+    rated_at          TEXT,
+    rating_seen       INTEGER NOT NULL DEFAULT 0    -- course staff have looked at it
 );
 CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, id);
 
@@ -203,3 +208,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
     columns = {r["name"] for r in conn.execute("PRAGMA table_info(submissions)")}
     if "annotations" not in columns:
         conn.execute("ALTER TABLE submissions ADD COLUMN annotations TEXT")
+    columns = {r["name"] for r in conn.execute("PRAGMA table_info(messages)")}
+    if "rating" not in columns:
+        conn.execute("ALTER TABLE messages ADD COLUMN rating INTEGER")
+        conn.execute("ALTER TABLE messages ADD COLUMN rating_reason TEXT")
+        conn.execute("ALTER TABLE messages ADD COLUMN rating_note TEXT")
+        conn.execute("ALTER TABLE messages ADD COLUMN rated_at TEXT")
+        conn.execute("ALTER TABLE messages ADD COLUMN rating_seen INTEGER NOT NULL DEFAULT 0")

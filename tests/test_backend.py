@@ -453,6 +453,46 @@ def test_staff_can_test_without_budget(client):
     assert client.post("/api/feedback", json={"content": "x"}).status_code == 400
 
 
+def test_students_vote_on_their_own_answers(client):
+    staff_login(client)
+    add_student(client)
+    add_student(client, "John Roe", "2024002")
+    login_student(client)
+    events = chat_events(client, "What does the learning rate control?")
+    conv_id, mid = events[0]["conversation_id"], events[-1]["message_id"]
+    assert mid
+    vote = lambda body: client.put(f"/api/messages/{mid}/rating", json=body)  # noqa: E731
+    assert vote({"rating": 1}).json() == {"rating": 1, "rating_reason": None, "rating_note": None}
+    conv = client.get(f"/api/conversations/{conv_id}").json()
+    assert (conv["messages"][-1]["id"], conv["messages"][-1]["rating"]) == (mid, 1)
+    assert vote({"rating": -1, "reason": "no_materials", "note": "  It ignored the slides  "}).json() == {
+        "rating": -1, "rating_reason": "no_materials", "rating_note": "It ignored the slides"}
+    question_id = conv["messages"][0]["id"]
+    assert client.put(f"/api/messages/{question_id}/rating", json={"rating": 1}).status_code == 404   # answers only
+    assert vote({"rating": 2}).status_code == 422
+    client.post("/api/logout")
+    login_student(client, "John Roe", "2024002")
+    assert vote({"rating": 1}).status_code == 404                                                     # not his answer
+
+    client.post("/api/logout")
+    staff_login(client)
+    listed = client.get("/api/admin/ratings").json()
+    assert [(x["id"], x["question"], x["reason"], x["note"], x["seen"], x["student_no"]) for x in listed] == [
+        (mid, "What does the learning rate control?", "Didn't use the course materials", "It ignored the slides", False, "2024001")]
+    assert client.get("/api/admin/overview").json()["thumbs_down_new"] == 1
+    assert client.get(f"/api/admin/conversations/{conv_id}").json()["messages"][-1]["rating_note"] == "It ignored the slides"
+    assert client.put(f"/api/admin/ratings/{mid}/seen", json={"seen": True}).json() == {"ok": True}
+    overview = client.get("/api/admin/overview").json()
+    assert (overview["thumbs_up"], overview["thumbs_down"], overview["thumbs_down_new"]) == (0, 1, 0)
+
+    client.post("/api/logout")
+    login_student(client)
+    assert vote({"rating": 0}).json() == {"rating": None, "rating_reason": None, "rating_note": None}  # taken back
+    client.post("/api/logout")
+    staff_login(client)
+    assert client.get("/api/admin/ratings").json() == []
+
+
 def test_staff_can_delete_a_conversation(client):
     staff_login(client)
     add_student(client)

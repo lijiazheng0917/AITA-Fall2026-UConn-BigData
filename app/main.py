@@ -410,6 +410,35 @@ def _conversation_filter(actor: Actor) -> tuple[str, tuple]:
     return "student_id = ? AND is_staff = 0", (actor.student["id"],)
 
 
+RATING_REASONS = {"incorrect": "Incorrect", "no_materials": "Didn't use the course materials", "unclear": "Unclear",
+                  "other": "Other"}
+
+
+class RatingIn(BaseModel):
+    rating: Literal[-1, 0, 1]                    # 1 thumbs up, -1 thumbs down, 0 takes the vote back
+    reason: str | None = Field(default=None, max_length=40)
+    note: str | None = Field(default=None, max_length=1000)
+
+
+@app.put("/api/messages/{message_id}/rating")
+async def rate_answer(message_id: int, body: RatingIn, request: Request):
+    """A thumbs up or down on an answer in one of your own conversations; a thumbs down can say what was wrong."""
+    actor = current_actor(request)
+    where, args = _conversation_filter(actor)
+    down = body.rating == -1
+    reason = body.reason if down and body.reason in RATING_REASONS else None
+    note = (body.note or "").strip() if down else ""
+    with db.get_conn() as conn:
+        found = conn.execute(f"SELECT m.id FROM messages m JOIN conversations c ON c.id = m.conversation_id "
+                             f"WHERE m.id = ? AND m.role = 'assistant' AND {where}", (message_id, *args)).fetchone()
+        if not found:
+            raise HTTPException(404, "Answer not found.")
+        conn.execute("UPDATE messages SET rating = ?, rating_reason = ?, rating_note = ?, rating_seen = 0, "
+                     "rated_at = CASE WHEN ? IS NULL THEN NULL ELSE datetime('now') END WHERE id = ?",
+                     (body.rating or None, reason, note or None, body.rating or None, message_id))
+    return {"rating": body.rating or None, "rating_reason": reason, "rating_note": note or None}
+
+
 @app.get("/api/conversations")
 async def list_conversations(request: Request):
     actor = current_actor(request)
@@ -478,9 +507,11 @@ def _messages_payload(conn: sqlite3.Connection, conv_id: int, admin: bool = Fals
     out = []
     for r in rows:
         item = {
-            "role": r["role"], "content": r["content"], "status": r["status"],
+            "id": r["id"], "role": r["role"], "content": r["content"], "status": r["status"],
             "sources": _with_links(json.loads(r["sources"])) if r["sources"] else [], "created_at": r["created_at"],
         }
+        if r["role"] == "assistant":
+            item.update(rating=r["rating"], rating_reason=r["rating_reason"], rating_note=r["rating_note"])
         if admin:
             item.update(cost_usd=r["cost_usd"], model=r["model"],
                         prompt_tokens=r["prompt_tokens"], completion_tokens=r["completion_tokens"])
@@ -615,14 +646,15 @@ async def _generate(
             status = "error"
         cost = llm.cost_from_usage(usage, model_info)
         quota = None
+        message_id = None
         try:
             with db.transaction() as conn:
-                conn.execute(
+                message_id = conn.execute(
                     "INSERT INTO messages(conversation_id, role, content, sources, model, prompt_tokens, "
                     "completion_tokens, cost_usd, status) VALUES (?, 'assistant', ?, ?, ?, ?, ?, ?, ?)",
                     (conv_id, content, json.dumps(sources, ensure_ascii=False), s.model,
                      (usage or {}).get("prompt_tokens"), (usage or {}).get("completion_tokens"), cost, status),
-                )
+                ).lastrowid
                 conn.execute("UPDATE conversations SET updated_at = datetime('now') WHERE id = ?", (conv_id,))
                 if actor.student is not None and cost > 0:
                     conn.execute("UPDATE students SET spent_usd = spent_usd + ? WHERE id = ?",
@@ -635,7 +667,7 @@ async def _generate(
         except Exception:
             log.exception("could not record the answer")
         ACTIVE.discard(actor.lock_key)
-        await queue.put({"type": "done", "status": status, "error": error, "quota": quota})
+        await queue.put({"type": "done", "status": status, "error": error, "quota": quota, "message_id": message_id})
         await queue.put(None)
 
 
@@ -1597,6 +1629,9 @@ async def admin_overview(request: Request):
                 "SELECT COALESCE(SUM(COALESCE(budget_usd, ?)), 0) FROM students WHERE disabled = 0",
                 s.default_budget_usd),
             "feedback": one("SELECT COUNT(*) FROM feedback"),
+            "thumbs_up": one("SELECT COUNT(*) FROM messages WHERE rating = 1"),
+            "thumbs_down": one("SELECT COUNT(*) FROM messages WHERE rating = -1"),
+            "thumbs_down_new": one("SELECT COUNT(*) FROM messages WHERE rating = -1 AND rating_seen = 0"),
         }
     key = None
     if config.OPENROUTER_API_KEY:
@@ -1779,6 +1814,42 @@ async def admin_bulk_budget(body: BulkBudgetIn, request: Request):
 
 
 # ======================================================================= admin: feedback & logs
+
+@app.get("/api/admin/ratings")
+async def admin_ratings(request: Request, rating: int = -1, limit: int = 200):
+    """Answers students voted on (thumbs down unless rating=1), newest first: who, the question before it, the answer,
+    the excerpts it was given, and the student's reason and note."""
+    require_staff(request)
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            "SELECT m.id, m.conversation_id, m.content, m.sources, m.rating_reason, m.rating_note, m.rated_at, "
+            "m.rating_seen, c.is_staff, s.name, s.student_no, "
+            "(SELECT q.content FROM messages q WHERE q.conversation_id = m.conversation_id AND q.role = 'user' "
+            " AND q.id < m.id ORDER BY q.id DESC LIMIT 1) AS question "
+            "FROM messages m JOIN conversations c ON c.id = m.conversation_id LEFT JOIN students s ON s.id = c.student_id "
+            "WHERE m.rating = ? ORDER BY m.rated_at DESC, m.id DESC LIMIT ?",
+            (1 if rating == 1 else -1, max(1, min(limit, 500)))).fetchall()
+    return [{"id": r["id"], "conversation_id": r["conversation_id"], "question": r["question"] or "",
+             "answer": r["content"], "sources": [f"{x['source']} · {x['location']}" for x in json.loads(r["sources"] or "[]")],
+             "reason": RATING_REASONS.get(r["rating_reason"] or "", ""), "note": r["rating_note"] or "",
+             "rated_at": r["rated_at"], "seen": bool(r["rating_seen"]), "is_staff": r["is_staff"],
+             "name": r["name"], "student_no": r["student_no"]} for r in rows]
+
+
+class SeenIn(BaseModel):
+    seen: bool
+
+
+@app.put("/api/admin/ratings/{message_id}/seen")
+async def admin_rating_seen(message_id: int, body: SeenIn, request: Request):
+    require_staff(request)
+    with db.get_conn() as conn:
+        cur = conn.execute("UPDATE messages SET rating_seen = ? WHERE id = ? AND rating IS NOT NULL",
+                           (1 if body.seen else 0, message_id))
+    if cur.rowcount == 0:
+        raise HTTPException(404, "Rated answer not found.")
+    return {"ok": True}
+
 
 @app.get("/api/admin/feedback")
 async def admin_feedback(request: Request):

@@ -134,6 +134,7 @@ def main() -> int:
             expect(answer).to_contain_text("Demo mode", timeout=15000)
             expect(answer).to_contain_text("hw3-1.ipynb, cell 2")                       # that cell was sent first
             expect(page.locator("#asg-ask")).to_be_enabled(timeout=15000)               # finished, sources shown
+            expect(page.locator("#asg-chat .msg.assistant .rating").last).to_be_visible()   # 👍 / 👎 here too
             shot("22-student-submitted")
             # its sources open their place on this page: the cell, and the feedback; the chat stays
             asg_sources = page.locator("#asg-chat .msg.assistant").last.locator(".sources")
