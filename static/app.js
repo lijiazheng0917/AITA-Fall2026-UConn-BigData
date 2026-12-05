@@ -139,6 +139,8 @@ function showApp() {
   $('#login-view').classList.add('hidden');
   $('#app-view').classList.remove('hidden');
   $('#course-title').textContent = me.course_name || '';
+  $('#course-term').textContent = me.course_term || '';                // "UConn · Fall 2026" above the course name
+  $('#course-term').classList.toggle('hidden', !me.course_term);
   document.title = [me.course_name, me.site_name || 'AI TA'].filter(Boolean).join(' · ');
   const student = me.role === 'student';
   $('#user-label').textContent = student ? me.name : 'Course staff (testing, no budget)';

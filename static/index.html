@@ -8,7 +8,7 @@
   <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
   <link rel="stylesheet" href="/static/vendor/highlight/github.min.css">
   <link rel="stylesheet" href="/static/vendor/codemirror/codemirror.css">
-  <link rel="stylesheet" href="/static/style.css?v=19">
+  <link rel="stylesheet" href="/static/style.css?v=20">
 </head>
 <body>
   <!-- ============ sign in ============ -->
@@ -42,16 +42,18 @@
 
   <!-- ============ app ============ -->
   <div id="app-view" class="app hidden">
-    <header class="topbar">
-      <button id="toggle-sidebar" class="icon-btn" title="Conversations" type="button">☰</button>
-      <div class="brand"><span id="course-title"></span></div>
+    <header class="topbar centered">
+      <div class="topbar-left">
+        <button id="toggle-sidebar" class="icon-btn" title="Conversations" type="button">☰</button>
+        <div class="brand"><span class="brand-term hidden" id="course-term"></span><span id="course-title"></span></div>
+      </div>
       <nav class="tabs boxed">
         <button type="button" data-view="chat" class="active">Ask</button>
         <button type="button" data-view="lectures">Lectures</button>
         <button type="button" data-view="assignments">Assignments</button>
         <button type="button" data-view="practice">Python practice</button>
       </nav>
-      <div class="spacer"></div>
+      <div class="topbar-right">
       <div class="quota hidden" id="quota" title="Each question deducts its actual cost from your budget">
         <div class="quota-text" id="quota-text"></div>
         <div class="quota-bar"><div class="quota-fill" id="quota-fill"></div></div>
@@ -59,6 +61,7 @@
       <a id="admin-link" class="hidden" href="/admin">Admin</a>
       <button id="feedback-btn" type="button" class="ghost small hidden">Feedback</button>
       <div class="userbox"><button id="user-name" type="button" class="user-link" title="My page"><span id="user-avatar" class="avatar"></span><span id="user-label"></span></button><button id="logout-btn" type="button" class="ghost small">Sign out</button></div>
+      </div>
     </header>
 
     <!-- chat -->
@@ -217,6 +220,6 @@
   <script src="/static/lectures.js?v=9"></script>
   <script src="/static/assignments.js?v=11"></script>
   <script src="/static/profile.js?v=4"></script>
-  <script src="/static/app.js?v=13"></script>
+  <script src="/static/app.js?v=14"></script>
 </body>
 </html>

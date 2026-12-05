@@ -160,11 +160,13 @@ def student_quota(student: sqlite3.Row, s: settings_mod.Settings) -> dict[str, f
 def me_payload(actor: Actor) -> dict[str, Any]:
     s = settings_mod.load()
     if actor.kind == "staff":
-        return {"role": "staff", "name": "Course staff", "course_name": s.course_name, "site_name": s.site_name, "unlimited": True}
+        return {"role": "staff", "name": "Course staff", "course_name": s.course_name, "course_term": s.course_term,
+                "site_name": s.site_name, "unlimited": True}
     st = actor.student
     payload = {
         "role": "student", "name": st["name"], "student_no": st["student_no"],
-        "course_name": s.course_name, "site_name": s.site_name, "unlimited": False, "budget_visible": s.show_budget,
+        "course_name": s.course_name, "course_term": s.course_term, "site_name": s.site_name, "unlimited": False,
+        "budget_visible": s.show_budget,
     }
     if s.show_budget:   # otherwise amounts never leave the server
         payload.update(student_quota(st, s))

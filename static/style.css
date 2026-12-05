@@ -95,6 +95,23 @@ label > input, label > textarea, label > select { margin-top: 4px; color: var(--
 .quota.empty .quota-fill { background: var(--danger); }
 .quota.empty .quota-text { color: var(--danger); }
 .userbox { display: flex; align-items: center; gap: 8px; font-size: 14px; margin-left: auto; } /* stays on the right when the bar wraps */
+/* The student page's bar: the course on the left, the four tabs in the middle where they're seen, the rest on the right */
+.topbar.centered { display: grid; grid-template-columns: 1fr auto 1fr; grid-template-areas: "left tabs right"; }
+.topbar-left { grid-area: left; display: flex; align-items: center; gap: 10px; min-width: 0; }
+.topbar.centered .tabs { grid-area: tabs; }
+.topbar-right { grid-area: right; display: flex; align-items: center; justify-content: flex-end; gap: 14px; min-width: 0; }
+.topbar-right .userbox { margin-left: 0; }   /* the group sits on the right already; Feedback stays beside the name */
+.topbar.centered .brand { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+.brand-term { font-size: 11px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; color: var(--primary); }
+@media (max-width: 1150px) {   /* not enough room for all three in a row: the tabs get their own row, still centered */
+  .topbar.centered { grid-template-columns: 1fr auto; grid-template-areas: "left right" "tabs tabs"; row-gap: 8px; }
+  .topbar.centered .tabs { justify-self: center; }
+}
+@media (max-width: 760px) {
+  .topbar.centered { grid-template-columns: 1fr; grid-template-areas: "left" "tabs" "right"; }
+  .topbar.centered .tabs { justify-self: stretch; }
+  .topbar-right { flex-wrap: wrap; gap: 8px; }
+}
 
 /* ---------- chat */
 .chat-layout { flex: 1; display: grid; grid-template-columns: var(--list-w, 250px) 1fr; min-height: 0; position: relative; }

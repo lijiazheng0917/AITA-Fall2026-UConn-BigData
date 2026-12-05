@@ -541,6 +541,7 @@ def test_settings_roundtrip(client):
     client.put("/api/admin/settings", json={"course_term": "  UConn · Fall 2026 ", "site_name": "AI Learning System"})
     cfg = client.get("/api/config").json()
     assert (cfg["course_term"], cfg["site_name"]) == ("UConn · Fall 2026", "AI Learning System")
+    assert client.get("/api/me").json()["course_term"] == "UConn · Fall 2026"      # shown above the course name, top left
     client.put("/api/admin/settings", json={"site_name": " "})
     assert client.get("/api/config").json()["site_name"] == "AI TA"
     assert client.put("/api/admin/settings", json={"reasoning_effort": "turbo"}).status_code == 400
