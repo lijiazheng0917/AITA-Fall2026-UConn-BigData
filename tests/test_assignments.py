@@ -214,6 +214,14 @@ def test_exam_questions_answers_and_release(client, fake_model):
     client.post(f"/api/admin/assignments/{aid}/generate")
     wait_generated(client, aid)
     client.put(f"/api/admin/questions/{qs[1]['id']}", json={"text": "**Answer:** 2.5"})
+    # Rewriting one answer replaces only that one: the other answers, edits included, stay
+    client.put(f"/api/admin/questions/{qs[0]['id']}", json={"text": "my own draft"})
+    assert client.post(f"/api/admin/questions/{qs[0]['id']}/rewrite").status_code == 200
+    wait_generated(client, aid)
+    assert [q["answer"] for q in client.get(f"/api/admin/assignments/{aid}/questions").json()] == [
+        "**Answer:** x1 = [1]\n**Explanation:** split at index 1.", "**Answer:** 2.5"]
+    assert any("give more correct ones than it asks for" in p for p in fake_model)    # "list three ...": more options
+    assert client.post("/api/admin/questions/99999/rewrite").status_code == 404
     client.patch(f"/api/admin/assignments/{aid}", json={"visible": True})
 
     login_student(client)

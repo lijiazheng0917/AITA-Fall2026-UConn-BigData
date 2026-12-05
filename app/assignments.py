@@ -166,7 +166,8 @@ EXAM_PROMPT = """This is question {qno} of the {title}:
 Write in Markdown:
 **Answer:** the final answer (for questions about code, the exact output).
 **Explanation:** a short, step-by-step explanation a student can follow.
-Use code blocks and LaTeX ($...$) where they help. If the question is ambiguous, state your assumption. Stay under 300 words."""
+If the question asks for a number of things ("list three ...", "write two ways ..."), give more correct ones than it asks for: the standard ones, usually five to eight, each in a few words. Say that any of them is a correct answer, since students may have chosen different ones.
+Use code blocks and LaTeX ($...$) where they help. If the question is ambiguous, state your assumption. Stay under 350 words."""
 
 
 def grading_text(rubric: str, details: str, part: str, parts: list[str]) -> tuple[str, str]:

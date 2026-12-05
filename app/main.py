@@ -1605,6 +1605,21 @@ async def admin_questions(aid: int, request: Request):
              "answer_state": r["answer_state"], "answer_error": r["answer_error"]} for r in rows]
 
 
+@app.post("/api/admin/questions/{qid}/rewrite")
+async def admin_rewrite_answer(qid: int, request: Request):
+    """Have the AI write this one exam answer again (replacing it, edits included); the other answers stay."""
+    require_staff(request)
+    if not config.OPENROUTER_API_KEY:
+        raise HTTPException(400, "Set OPENROUTER_API_KEY first; the AI writes the feedback and answers.")
+    with db.get_conn() as conn:
+        row = conn.execute("SELECT assignment_id FROM exam_questions WHERE id = ?", (qid,)).fetchone()
+        if row is None:
+            raise HTTPException(404, "Question not found.")
+        conn.execute("UPDATE exam_questions SET answer_state = 'pending', answer_error = NULL "
+                     "WHERE id = ? AND answer_state != 'running'", (qid,))
+    return {"started": assignments.jobs.start(row["assignment_id"])}
+
+
 @app.put("/api/admin/questions/{qid}")
 async def admin_edit_answer(qid: int, body: TextIn, request: Request):
     require_staff(request)

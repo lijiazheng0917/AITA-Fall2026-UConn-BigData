@@ -489,9 +489,17 @@ async function assignmentDetail(x) {
         try { await call(`/api/admin/questions/${q.id}`, { method: 'PUT', body: { text: answer.value } }); toast(`Saved the answer to Q${q.qno}`); }
         catch (err) { toast(err.message, true); }
       } }, 'Save answer');
+      const rewrite = el('button', { type: 'button', class: 'small', onclick: async () => {
+        if (!confirm(`Have the AI write the answer to Q${q.qno} again? It replaces the current one, including your edits.`)) return;
+        try {
+          await call(`/api/admin/questions/${q.id}/rewrite`, { method: 'POST' });
+          toast(`Rewriting the answer to Q${q.qno}…`);
+          setTimeout(() => TAB_RENDERERS.assignments(), 1500);
+        } catch (err) { toast(err.message, true); }
+      } }, 'Rewrite with AI');
       return el('div', { class: 'log-msg' }, question,
         el('div', { class: 'small muted', style: 'margin:6px 0' }, `AI answer: ${q.answer_state}${q.answer_error ? ` (${q.answer_error})` : ''} — you can edit it below (Markdown).`),
-        answer, el('div', { style: 'margin-top:6px' }, save));
+        answer, el('div', { class: 'form-row', style: 'margin-top:6px' }, save, rewrite));
     });
     panels.push(panel(`${x.title}: questions and answers`, genRow,
       cards.length ? el('div', {}, cards) : el('p', { class: 'muted' }, 'Upload the exam document above; it is split into questions automatically.')));
