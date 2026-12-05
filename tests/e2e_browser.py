@@ -116,7 +116,7 @@ def main() -> int:
             shot("04-admin-materials")
 
             page.click("#admin-tabs button[data-tab=settings]")
-            course = page.locator("label:has-text('Course name') input")
+            course = page.get_by_label("Course name", exact=True)
             course.fill("Intro to Machine Learning")
             page.click("button:has-text('Save settings')")
             expect(page.locator("#toast")).to_contain_text("Saved")
