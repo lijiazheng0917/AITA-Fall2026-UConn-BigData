@@ -4,10 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <script src="/static/theme.js?v=1"></script>   <!-- day or night, before the page is drawn -->
   <title>Admin · AI TA</title>
   <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
   <link rel="stylesheet" href="/static/vendor/highlight/github.min.css">
-  <link rel="stylesheet" href="/static/style.css?v=22">
+  <link rel="stylesheet" href="/static/style.css?v=24">
 </head>
 <body>
   <div class="app">
@@ -23,8 +24,11 @@
         <button type="button" data-tab="settings">Settings</button>
       </nav>
       <div class="spacer"></div>
-      <a href="/">Try the chat and practice area</a>
-      <button type="button" id="logout-btn" class="ghost small">Sign out</button>
+      <div class="topbar-actions">
+        <a href="/">Try the chat and practice area</a>
+        <button type="button" id="logout-btn" class="ghost small">Sign out</button>
+        <button type="button" class="theme-toggle" aria-label="Switch between light and dark mode"></button>
+      </div>
     </header>
     <main class="admin-main"><div class="admin-inner" id="admin-content"></div></main>
   </div>

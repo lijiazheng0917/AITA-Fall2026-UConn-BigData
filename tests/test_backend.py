@@ -244,6 +244,19 @@ def test_pages_and_security_headers(client):
     assert client.get("/api/me").json() == {"role": None}
 
 
+def test_day_or_night_is_chosen_before_the_page_is_drawn(client):
+    """Both pages load theme.js in <head>, ahead of the CSS, as a file (the CSP blocks inline scripts),
+    and have a sun / moon button."""
+    staff_login(client)
+    for path in ("/", "/admin"):
+        html = client.get(path).text
+        head = html[:html.index("</head>")]
+        assert '<script src="/static/theme.js' in head, path
+        assert head.index("theme.js") < head.index("style.css"), path
+        assert 'class="theme-toggle' in html, path
+    assert client.get("/static/theme.js").headers["cache-control"] == "no-cache"
+
+
 def test_staff_login_and_roster_import(client):
     assert client.post("/api/staff/login", json={"password": "wrong"}).status_code == 401
     staff_login(client)

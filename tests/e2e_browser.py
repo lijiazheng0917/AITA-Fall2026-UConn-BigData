@@ -2,8 +2,8 @@
 
     .venv/bin/python tests/e2e_browser.py
 
-Starts the app in demo mode on a temporary data dir, then clicks through: staff login, roster import,
-material upload, settings, staff test chat, student login, chat with citations, feedback, and the
+Starts the app in demo mode on a temporary data dir, then clicks through: the day / night switch, staff login,
+roster import, material upload, settings, staff test chat, student login, chat with citations, feedback, and the
 Python practice area (numpy, matplotlib, errors, "ask the TA", opening a course notebook).
 """
 from __future__ import annotations
@@ -93,11 +93,34 @@ def main() -> int:
             page.goto(BASE + "/")
             expect(page.locator("#login-view")).to_be_visible()
             shot("01-login")
+
+            # ---- day / night: a sun / moon in the top right corner switches it, and the choice is kept
+            html = page.locator("html")
+            start = html.get_attribute("data-theme")          # the computer's setting, until one is chosen
+            other = "light" if start == "dark" else "dark"
+            background = {"light": "rgb(246, 247, 251)", "dark": "rgb(14, 17, 22)"}
+            toggle = page.locator("#login-view .theme-toggle")
+            box = toggle.bounding_box()
+            assert box["x"] + box["width"] > 1280 - 40 and box["y"] < 40, box
+            expect(toggle).to_have_attribute("title", f"Switch to {other} mode")
+            toggle.click()
+            expect(html).to_have_attribute("data-theme", other)
+            expect(toggle).to_have_attribute("title", f"Switch to {start} mode")
+            assert page.evaluate("getComputedStyle(document.body).backgroundColor") == background[other]
+            shot(f"01b-login-{other}")
+            page.reload()
+            expect(page.locator("#login-view")).to_be_visible()
+            expect(html).to_have_attribute("data-theme", other)    # kept after a reload
+            page.locator("#login-view .theme-toggle").click()
+            expect(html).to_have_attribute("data-theme", start)
+            assert page.evaluate("getComputedStyle(document.body).backgroundColor") == background[start]
+
             page.click("#role-staff")
             page.fill("#login-password", PASSWORD)
             page.click("#staff-form button[type=submit]")
             page.wait_for_url(BASE + "/admin")
             expect(page.locator(".stat-grid")).to_be_visible()
+            expect(page.locator(".topbar .theme-toggle")).to_have_attribute("title", f"Switch to {other} mode")
             shot("02-admin-overview")
 
             page.click("#admin-tabs button[data-tab=students]")
@@ -137,6 +160,10 @@ def main() -> int:
             page.wait_for_url(BASE + "/")
             student_login(page, "2024001", shot=lambda: shot("05b-first-sign-in"))
             expect(page.locator("#app-view")).to_be_visible()
+            corner = page.locator("#app-view .topbar .theme-toggle")          # the top right corner of the page
+            box = corner.bounding_box()
+            assert box["x"] + box["width"] > 1280 - 40 and box["y"] < 40, box
+            expect(page.locator("#login-view .theme-toggle")).to_be_hidden()
             expect(page.locator("#quota")).to_be_hidden()   # budgets are hidden from students by default
             expect(page.locator(".welcome")).to_be_visible()
             expect(page.locator(".welcome")).not_to_contain_text("hints, not answers")

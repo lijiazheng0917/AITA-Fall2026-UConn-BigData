@@ -4,15 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <script src="/static/theme.js?v=1"></script>   <!-- day or night, before the page is drawn -->
   <title>AI TA</title>
   <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
   <link rel="stylesheet" href="/static/vendor/highlight/github.min.css">
   <link rel="stylesheet" href="/static/vendor/codemirror/codemirror.css">
-  <link rel="stylesheet" href="/static/style.css?v=22">
+  <link rel="stylesheet" href="/static/style.css?v=24">
 </head>
 <body>
   <!-- ============ sign in ============ -->
   <div id="login-view" class="login-wrap hidden">
+    <button type="button" class="theme-toggle login-theme" aria-label="Switch between light and dark mode"></button>
     <div class="card login-card">
       <div class="login-term hidden" id="login-term"></div>
       <h1 id="login-course">AI TA</h1>
@@ -61,6 +63,7 @@
       <a id="admin-link" class="hidden" href="/admin">Admin</a>
       <button id="feedback-btn" type="button" class="ghost small hidden">Feedback</button>
       <div class="userbox"><button id="user-name" type="button" class="user-link" title="My page"><span id="user-avatar" class="avatar"></span><span id="user-label"></span></button><button id="logout-btn" type="button" class="ghost small">Sign out</button></div>
+      <button type="button" class="theme-toggle" aria-label="Switch between light and dark mode"></button>
       </div>
     </header>
 
