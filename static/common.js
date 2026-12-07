@@ -609,15 +609,16 @@ function finishAssistant(body, text, sources, status, error, saved = null) {
 const RATING_REASONS = [['incorrect', 'Incorrect'], ['no_materials', "Didn't use the course materials"], ['unclear', 'Unclear'], ['other', 'Other']];
 
 /** 👍 / 👎 under an answer: one vote, which the student can change or take back (by clicking it again). A 👎 counts
-    at once, and then asks, optionally, what was wrong; course staff see the thumbs-down answers on the admin page. */
-function ratingBar(saved) {
+    at once, and then asks, optionally, what was wrong; course staff see the thumbs-down answers on the admin page.
+    Quiz me uses it for its questions, with its own `url` and no list of `reasons`. */
+function ratingBar(saved, { url = `/api/messages/${saved.id}/rating`, reasons: reasonList = RATING_REASONS } = {}) {
   let rating = saved.rating || 0;
   const up = el('button', { type: 'button', class: 'rate-btn', title: 'Helpful', 'aria-label': 'Helpful' }, '👍');
   const down = el('button', { type: 'button', class: 'rate-btn', title: 'Wrong or not helpful', 'aria-label': 'Wrong or not helpful' }, '👎');
   const thanks = el('span', { class: 'rating-thanks' });
   const note = el('textarea', { rows: 2, maxlength: 1000, placeholder: 'What was wrong? (optional)' });
-  const reasons = el('div', { class: 'rating-reasons' }, RATING_REASONS.map(([value, label]) => el('label', { class: 'rating-reason' },
-    el('input', { type: 'radio', name: `why-${saved.id}`, value, checked: saved.rating_reason === value }), label)));
+  const reasons = reasonList.length ? el('div', { class: 'rating-reasons' }, reasonList.map(([value, label]) => el('label', { class: 'rating-reason' },
+    el('input', { type: 'radio', name: `why-${url}`, value, checked: saved.rating_reason === value }), label))) : null;
   note.value = saved.rating_note || '';
   const form = el('div', { class: 'rating-form hidden' }, reasons, note,
     el('div', { class: 'rating-form-actions' },
@@ -632,7 +633,7 @@ function ratingBar(saved) {
   async function vote(value, withNote = false) {
     const reason = withNote ? form.querySelector('input[type=radio]:checked')?.value : undefined;
     try {
-      const r = await api(`/api/messages/${saved.id}/rating`, { method: 'PUT', body: {
+      const r = await api(url, { method: 'PUT', body: {
         rating: value, reason: reason || null, note: withNote ? note.value : null,
       } });
       rating = r.rating || 0;

@@ -1,5 +1,6 @@
 // Runs students' Python code with Pyodide (CPython compiled to WebAssembly), off the main thread.
-// Messages in:  {type:'init', base} | {type:'run', id, code, filename} | {type:'file', name, data}
+// Messages in:  {type:'init', base} | {type:'run', id, code, filename, fresh} | {type:'file', name, data}
+//               (fresh: run in a namespace of its own, as Quiz me does, instead of the notebook's)
 // Messages out: {type:'ready', version} | {type:'fatal', text} | {type:'status', id, text}
 //               {type:'stream', id, name, text} | {type:'display', id, kind, data}
 //               {type:'result', id, value, error, figures} | {type:'file-saved', name}
@@ -262,10 +263,10 @@ def _aita_format_error(exc, filename):
     return text + _aita_hint(exc, full)
 
 
-async def _aita_run(code, filename):
+async def _aita_run(code, filename, fresh=False):
     result = {"value": None, "error": None, "figures": []}
     try:
-        value = await eval_code_async(code, _aita_ns, filename=filename)
+        value = await eval_code_async(code, {"__name__": "__main__"} if fresh else _aita_ns, filename=filename)
         if value is not None:
             kind, data = _aita_rich(value)
             result["value"] = {"kind": kind, "data": data}
@@ -335,7 +336,7 @@ async function run(msg) {
     }
     let result;
     try {
-      const proxy = await runner(code, msg.filename);
+      const proxy = await runner(code, msg.filename, !!msg.fresh);
       result = proxy.toJs({ dict_converter: Object.fromEntries });
       proxy.destroy();
     } catch (err) {

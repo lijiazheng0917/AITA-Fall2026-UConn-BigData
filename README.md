@@ -1,12 +1,12 @@
 # AI Learning System: UConn Big Data Analytics, Fall 2026
 
-The AI learning system of UConn's Big Data Analytics course in Fall 2026, built by the course's TA. Students sign in and find four things in one place: answers to their questions drawn from the course's own materials, the lecture slides with AI notes, their homework with feedback, and a Python notebook that runs in the browser. Every answer says where it came from, and every source opens that place: the slide, the notebook cell, the cell of their own homework.
+The AI learning system of UConn's Big Data Analytics course in Fall 2026, built by the course's TA. Students sign in and find five things in one place: answers to their questions drawn from the course's own materials, the lecture slides with AI notes, their homework with feedback, a Python notebook that runs in the browser, and practice quizzes written from the course materials. Every answer says where it came from, and every source opens that place: the slide, the notebook cell, the cell of their own homework.
 
 The course covers NumPy and pandas, machine learning, deep learning, CNNs, RNNs, GANs and LLMs, taught with slides and weekly Jupyter notebooks, with homework and exams. Nothing in the code is tied to it, though: the course name, the school and term, and the site's name are settings, so another course can use it as it is.
 
 Because it holds students' work, grades and questions, much of the design is about privacy: what the AI is allowed to see, who can see whose data, and what leaves the server. See [Privacy and safety](#privacy-and-safety).
 
-## The four sections
+## The five sections
 
 ### Ask
 
@@ -43,7 +43,16 @@ A notebook editor laid out like VS Code's, running real Python in the student's 
 - The course notebooks with their saved outputs, and the student's own notebooks, saved automatically.
 - An AI panel beside the notebook that sees the selected cell, its output or error, and the rest of the code.
 
-Around these: a personal page (scores, homework, and what their questions have cost: "Your TA is paying for you. You're welcome!"), a feedback form that can be anonymous, and an admin page for the course staff (roster and budgets, materials, assignments and grades, conversations, settings).
+### Quiz me
+
+Practice quizzes the AI writes from the course materials, answered one question at a time.
+
+- On one week's slides and notebooks, or on everything for the final review. The questions are new every time.
+- Concepts: multiple choice, checked at once, and short answers, graded by the AI. Each answer comes with an explanation and the slide or notebook cell it's about.
+- Code: "what does this print?" and "complete the code" tasks. The browser runs each question's code before the student sees it, so the right answer is what the code really prints, never the model's guess.
+- At the end: the score, the slides to go over, and a button to redo just the missed questions. Staff see each student's quizzes, and the slides behind the questions students miss most.
+
+Around these: a personal page (scores, homework, and what their questions have cost: "Your TA is paying for you. You're welcome!"), a feedback form that can be anonymous, and an admin page for the course staff (roster and budgets, materials, assignments and grades, conversations, quizzes, settings).
 
 ## How it works
 
@@ -54,6 +63,8 @@ One container: FastAPI and SQLite on the server, plain HTML and JavaScript in th
 **Slides.** PDFs are rendered to images. A model reads each slide's picture and text and writes the notes and the suggested question. This happens once per slide, cached by the file's hash. The notes are added to the searchable text, so a diagram or a formula that isn't in the PDF's text can still be found.
 
 **Feedback.** The TA uploads the submissions and the grading spreadsheets (CSV or Excel, in any layout). The app finds each student's rows, works out the rubric, and has the model write feedback that matches those grades section by section. Short comments are then placed beside the cells and checked against the feedback: if the feedback finds nothing wrong, the comments can only be tips. Students see none of it until the TA has reviewed and released it.
+
+**Quizzes.** For each quiz the app picks a handful of pieces of the chosen slides and notebooks, spread over the files and different every time, and the model writes the questions from them as JSON, each citing the pieces it's about. The student's recent questions are listed for the model so they aren't repeated. Multiple-choice options are shuffled, and every answer is checked on the server. A code question goes to the browser first: it runs the code in a Python of its own and reports what it printed. The question is kept only if that matches what the model said; a task is kept only if its solution passes its checks and its starter code fails them.
 
 **Python in the browser.** Pyodide runs in a Web Worker and is served by the app itself; at build time every file is checked against its published hash. Plots come back as images, and the common IPython magics work.
 
@@ -75,14 +86,14 @@ Whatever a model can see, a determined student can get out of it by asking the r
 
 Every request is checked on the server against the signed-in student.
 
-- A student only ever sees their own submissions, feedback, scores, notebooks and conversations. When a question brings in their homework, only their own work is searched.
+- A student only ever sees their own submissions, feedback, scores, notebooks, conversations and quizzes. When a question brings in their homework, only their own work is searched.
 - Feedback, comments and exam answers stay hidden until the staff release them, and until then the AI won't discuss that work either.
 - Students who didn't submit an assignment see only its handout, and its page offers them no AI help.
-- Course staff can read conversations, to see where students struggle. Feedback to the staff can be anonymous.
+- Course staff can read conversations and quizzes, to see where students struggle. Feedback to the staff can be anonymous.
 
 ### What leaves the server?
 
-- To the model provider, through OpenRouter: the question, the excerpts found for it, and, when relevant, the student's own homework. No names or student IDs are added. When feedback is written from a grading spreadsheet, its ID and name columns are dropped first. (A notebook is sent as the student wrote it, so a name typed into it would go too.)
+- To the model provider, through OpenRouter: the question, the excerpts found for it, and, when relevant, the student's own homework. For a quiz: excerpts of the slides and notebooks, and the student's short answers to grade. No names or student IDs are added. When feedback is written from a grading spreadsheet, its ID and name columns are dropped first. (A notebook is sent as the student wrote it, so a name typed into it would go too.)
 - Attached files and images are sent with the question but not stored; the conversation keeps only their names. Images are scaled down in the browser first.
 - Python code never leaves the browser.
 - The pages load nothing from other sites. Scripts, fonts and Pyodide are all served by the app, and the Content-Security-Policy stops a page from contacting any other site.

@@ -8,6 +8,7 @@ const state = {
   practiceStarted: false,
   lecturesStarted: false,
   assignmentsStarted: false,
+  quizStarted: false,
 };
 
 // ------------------------------------------------------------------ sign in
@@ -107,6 +108,21 @@ function showLogin(config) {
 
 // ------------------------------------------------------------------ app shell
 
+/** The tabs sit in the middle of the bar, between the course and the student's name. When the name (or the budget)
+    leaves no room for that, the tabs get a row of their own below, as on a smaller screen. */
+function fitTopbar() {
+  const bar = $('#app-view .topbar');
+  bar.classList.remove('stacked');
+  const spills = (group) => {                     // a part sticks out of its side (the right side grows leftwards)
+    const box = group.getBoundingClientRect();
+    return [...group.children].some((c) => {
+      const r = c.getBoundingClientRect();
+      return r.width > 0 && getComputedStyle(c).position === 'static' && (r.left < box.left - 1 || r.right > box.right + 1);
+    });
+  };
+  bar.classList.toggle('stacked', [...bar.querySelectorAll('.topbar-left, .topbar-right')].some(spills));
+}
+
 function renderQuota() {
   const me = state.me;
   const box = $('#quota');
@@ -121,6 +137,7 @@ function renderQuota() {
   $('#quota-fill').style.width = budget > 0 ? `${Math.min(100, (remaining / budget) * 100)}%` : '0%';
   box.classList.toggle('empty', remaining <= 0);
   box.classList.toggle('low', remaining > 0 && budget > 0 && remaining / budget < 0.2);
+  fitTopbar();
 }
 
 function applyQuota(quota) {
@@ -150,10 +167,11 @@ function showApp() {
   $('#admin-link').classList.toggle('hidden', me.role !== 'staff');
   $('#feedback-btn').classList.toggle('hidden', me.role !== 'student');
   renderQuota();
+  fitTopbar();
   loadConversations();
   showWelcome();
   const view = (location.hash || '').slice(1);
-  if (['lectures', 'assignments', 'practice'].includes(view) || (view === 'profile' && student)) switchView(view);
+  if (['lectures', 'assignments', 'practice', 'quiz'].includes(view) || (view === 'profile' && student)) switchView(view);
 }
 
 function switchView(view) {
@@ -162,6 +180,7 @@ function switchView(view) {
   $('#lectures-view').classList.toggle('hidden', view !== 'lectures');
   $('#assignments-view').classList.toggle('hidden', view !== 'assignments');
   $('#practice-view').classList.toggle('hidden', view !== 'practice');
+  $('#quiz-view').classList.toggle('hidden', view !== 'quiz');
   $('#profile-view').classList.toggle('hidden', view !== 'profile');
   $('#toggle-sidebar').classList.toggle('hidden', view !== 'chat');
   history.replaceState(null, '', view === 'chat' ? location.pathname : `#${view}`);
@@ -176,6 +195,10 @@ function switchView(view) {
   if (view === 'assignments' && !state.assignmentsStarted) {
     state.assignmentsStarted = true;
     Assignments.start({ onQuota: applyQuota, openId: state.openAssignment });
+  }
+  if (view === 'quiz' && !state.quizStarted) {
+    state.quizStarted = true;
+    Quiz.start({ onQuota: applyQuota, scope: state.quizScope });
   }
   if (view === 'profile') Profile.show();
   if (view === 'chat') $('#chat-input').focus();
@@ -197,6 +220,28 @@ window.openAssignment = function openAssignment(id) {
     state.openAssignment = id;
     switchView('assignments');
   }
+};
+
+/** "Quiz me on Week 8" in Lectures: a quiz on that week's slides and notebooks. */
+window.quizMe = function quizMe(scope) {
+  if (state.quizStarted) {
+    switchView('quiz');
+    Quiz.choose(scope);
+  } else {
+    state.quizScope = scope;
+    switchView('quiz');
+  }
+};
+
+/** "Ask the AI about this" under a quiz question: a new chat in Ask, with the question ready to send (or edit). */
+window.askInChat = function askInChat(text) {
+  switchView('chat');
+  if (!state.streaming) showWelcome();
+  const input = $('#chat-input');
+  input.value = text;
+  autosize(input);
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
 };
 
 /** Called from the assignments view: load a handout or submission into the practice area. */
@@ -270,7 +315,7 @@ function showWelcome() {
     examplesList(),
     el('div', { class: 'muted small', style: 'margin-top:8px' },
       'Click an example to start with it. Click the [1], [2] marks in an answer to see the course material it comes from. '
-      + 'To go through the slides page by page, open "Lectures".')));
+      + 'To go through the slides page by page, open "Lectures". To test yourself before the exam, try "Quiz me".')));
   document.querySelectorAll('.conv-item').forEach((b) => b.classList.remove('active'));
   loadExampleTopics();
 }
@@ -401,7 +446,10 @@ async function init() {
   });
   // A panel that opens over the page on a small screen starts below the top bar, however many rows it wraps to
   const topbar = $('#app-view .topbar');
-  new ResizeObserver(() => document.documentElement.style.setProperty('--topbar-h', `${topbar.offsetHeight}px`)).observe(topbar);
+  new ResizeObserver(() => {
+    fitTopbar();
+    document.documentElement.style.setProperty('--topbar-h', `${topbar.offsetHeight}px`);
+  }).observe(topbar);
   $('#logout-btn').addEventListener('click', logout);
   $('#feedback-btn').addEventListener('click', openFeedback);
   $('#feedback-cancel').addEventListener('click', () => $('#feedback-modal').classList.add('hidden'));

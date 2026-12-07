@@ -88,6 +88,10 @@ const Lectures = (() => {
     current = deck;
     renderList();
     $('#deck-title').textContent = deck.title;
+    const quiz = $('#slide-quiz');                // a quiz on this deck's week (its folder of the materials)
+    quiz.textContent = `Quiz me on ${Quiz.topicName(deck.folder)}`;
+    quiz.onclick = () => window.quizMe(deck.folder || '.');
+    quiz.classList.remove('hidden');
     notes = {};
     questions = {};
     renderThumbs();

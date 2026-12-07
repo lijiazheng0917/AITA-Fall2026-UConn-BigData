@@ -55,6 +55,7 @@ TAB_RENDERERS.overview = async function renderOverview() {
     ['Sum of all budgets', money(d.total_budget_usd)],
     ['Feedback received', d.feedback],
     ['Answers rated 👍 / 👎', `${d.thumbs_up} / ${d.thumbs_down}` + (d.thumbs_down_new ? ` (${d.thumbs_down_new} new 👎)` : '')],
+    ['Quizzes taken', String(d.quizzes) + (d.quiz_down_new ? ` (${d.quiz_down_new} new 👎)` : '')],
   ];
   const key = d.openrouter_key;
   const keyLines = [];
@@ -760,6 +761,170 @@ async function openConversation(id) {
   }
 }
 
+// ================================================================== quizzes
+
+const quizState = { offset: 0, studentId: null, studentName: null };
+const QTYPE = { choice: 'Multiple choice', short: 'Short answer', output: 'What does this print?', write: 'Complete the code' };
+const QVERDICT = { correct: '✅ Right', partial: '⚠️ Partly right', incorrect: '❌ Not quite' };
+
+function mdBox(text) {
+  const box = el('div', { class: 'md' });
+  box.innerHTML = renderMarkdown(text || '');
+  enhanceCode(box);
+  return box;
+}
+
+function pyBlock(code) {
+  const c = el('code', { class: 'language-python' }, code || '');
+  if (window.hljs) { try { hljs.highlightElement(c); } catch { /* ignore */ } }
+  return el('pre', { class: 'nb-code' }, c);
+}
+
+function quizScore(x) {
+  const pts = Number.isInteger(x.points) ? x.points : x.points.toFixed(1);
+  return x.state === 'done' ? `${pts} / ${x.total}` : `${pts} / ${x.total} (${x.answered} answered)`;
+}
+
+/** One question of a quiz, as course staff see it: the question, the right answer, the student's, how it was graded. */
+function quizQuestionView(q, n) {
+  const status = q.verdict ? QVERDICT[q.verdict] : 'Not answered yet';
+  const parts = [el('div', { class: 'meta' }, `Question ${n} · ${QTYPE[q.type]} · ${status}`, q.rating ? (q.rating > 0 ? ' · 👍' : ' · 👎') : '')];
+  if (q.type === 'choice') {
+    parts.push(mdBox(q.question), el('ol', { class: 'quiz-admin-options', type: 'A' }, q.options.map((o, i) => el('li', {
+      class: (i === q.correct ? 'right' : '') + (String(i) === q.answer ? ' chosen' : ''),
+    }, o, i === q.correct ? el('span', { class: 'muted small' }, '  ✓ right answer') : null,
+    String(i) === q.answer && i !== q.correct ? el('span', { class: 'muted small' }, '  ← the student\'s answer') : null))));
+  } else if (q.type === 'short') {
+    parts.push(mdBox(q.question));
+    if (q.answer) parts.push(el('div', { class: 'log-msg user' }, el('div', { class: 'meta' }, 'The student\'s answer'), q.answer));
+    if (q.feedback) parts.push(el('div', {}, el('span', { class: 'muted' }, 'The AI\'s grading: '), q.feedback));
+    parts.push(el('div', { class: 'muted small' }, 'Model answer: ', q.model_answer));
+  } else if (q.type === 'output') {
+    parts.push(pyBlock(q.code), el('div', { class: 'quiz-compare' },
+      el('div', {}, el('div', { class: 'quiz-label' }, 'The student\'s prediction'), el('pre', { class: 'out-text' }, q.answer || '—')),
+      el('div', {}, el('div', { class: 'quiz-label' }, 'What it prints'), el('pre', { class: 'out-text' }, q.run_output || ''))));
+  } else {
+    parts.push(mdBox(q.task), el('div', { class: 'quiz-label' }, 'The checks'), pyBlock(q.tests));
+    if (q.answer) parts.push(el('div', { class: 'quiz-label' }, 'The student\'s code'), pyBlock(q.answer));
+    parts.push(el('details', {}, el('summary', {}, 'Model solution'), pyBlock(q.solution)));
+  }
+  if (q.explanation) parts.push(el('details', {}, el('summary', {}, 'Explanation'), mdBox(q.explanation)));
+  if (q.rating_note) parts.push(el('div', { class: 'rating-badge down' }, `👎 ${q.rating_note}`));
+  const sources = renderSources(q.sources || [], new Set((q.sources || []).map((s) => s.n)));
+  if (sources) parts.push(sources);
+  return el('div', { class: 'feedback-item quiz-admin-q' }, ...parts);
+}
+
+/** Where students miss most: the slide or notebook section the missed questions came from. */
+function missedPlace(p) {
+  const s = p.source;
+  const link = s.link || {};
+  const name = link.type === 'slide' ? `${link.title}, slide ${link.page}` : link.type === 'notebook' ? `${link.title}, ${s.location}` : `${s.source}, ${s.location}`;
+  return el('tr', {},
+    el('td', {}, name),
+    el('td', {}, `${p.missed} of ${p.asked}`),
+    el('td', {}, link.type === 'slide'
+      ? el('button', { type: 'button', class: 'small', onclick: (ev) => showSlides([{ link, ns: [] }], 0, ev.currentTarget) }, 'See the slide')
+      : null));
+}
+
+TAB_RENDERERS.quizzes = async function renderQuizzes() {
+  const q = new URLSearchParams({ limit: '50', offset: String(quizState.offset) });
+  if (quizState.studentId) q.set('student_id', String(quizState.studentId));
+  const [summary, list] = await Promise.all([call('/api/admin/quiz-summary'), call('/api/admin/quizzes?' + q)]);
+  const topics = summary.topics.map((t) => el('tr', {},
+    el('td', {}, t.title), el('td', {}, `${t.quizzes} (${t.concepts} concepts, ${t.code} code)`), el('td', {}, String(t.students)),
+    el('td', {}, t.average === null ? '—' : `${Math.round(t.average * 100)}%`)));
+  const rated = summary.rated.map((r) => {
+    const seen = el('input', { type: 'checkbox', checked: r.seen });
+    const item = el('div', { class: 'rated-answer' + (r.seen ? ' seen' : '') },
+      el('div', { class: 'meta' }, '👎 ', formatTime(r.rated_at), ' · ', r.is_staff ? 'Staff test' : (r.name ? `${r.name} (${r.student_no})` : 'Removed student'),
+        ` · ${r.scope_title} · ${QTYPE[r.type]}`),
+      r.note ? el('div', { class: 'content' }, r.note) : null,
+      quizQuestionView(r, r.position),
+      el('div', { class: 'form-row' },
+        el('button', { type: 'button', class: 'small', onclick: () => openQuizDetail(r.quiz_id) }, 'Open the quiz'),
+        el('label', { class: 'checkbox' }, seen, ' Looked at')));
+    seen.addEventListener('change', async () => {
+      try {
+        await call(`/api/admin/quiz-ratings/${r.id}/seen`, { method: 'PUT', body: { seen: seen.checked } });
+        r.seen = seen.checked;
+        item.classList.toggle('seen', seen.checked);
+        count();
+      } catch (err) { toast(err.message, true); seen.checked = !seen.checked; }
+    });
+    return item;
+  });
+  const ratedHeading = el('h2');
+  function count() {
+    const fresh = summary.rated.filter((r) => !r.seen).length;
+    ratedHeading.textContent = `Questions marked 👎 (${summary.rated.length}${fresh ? `, ${fresh} new` : ''})`;
+  }
+  count();
+  const rows = list.items.map((x) => el('tr', { class: 'clickable', onclick: () => openQuizDetail(x.id) },
+    el('td', {}, formatTime(x.created_at)), el('td', {}, who(x)), el('td', {}, x.scope_title + (x.redo_of ? ' (redo)' : '')),
+    el('td', {}, x.kind === 'code' ? 'Code' : 'Concepts'), el('td', {}, x.total ? quizScore(x) : 'nothing to ask'),
+    el('td', {}, money(x.cost_usd, 4))));
+  const filter = quizState.studentId
+    ? el('p', {}, `Showing only ${quizState.studentName}'s quizzes `, el('button', { type: 'button', class: 'small', onclick: () => {
+      quizState.studentId = null; quizState.studentName = null; quizState.offset = 0; TAB_RENDERERS.quizzes();
+    } }, 'Show all'))
+    : null;
+  const pager = el('div', { class: 'form-row', style: 'margin-top:10px' },
+    quizState.offset > 0 ? el('button', { type: 'button', onclick: () => { quizState.offset = Math.max(0, quizState.offset - 50); TAB_RENDERERS.quizzes(); } }, 'Previous') : null,
+    list.has_more ? el('button', { type: 'button', onclick: () => { quizState.offset += 50; TAB_RENDERERS.quizzes(); } }, 'Next') : null);
+  content().replaceChildren(
+    panel('Quizzes by topic',
+      el('p', { class: 'muted small' }, 'Students\' "Quiz me" quizzes (not staff tests). The average counts a partly right short answer as half.'),
+      topics.length
+        ? el('div', { class: 'table-wrap' }, el('table', { class: 'data' },
+          el('thead', {}, el('tr', {}, ['Topic', 'Quizzes', 'Students', 'Average'].map((h) => el('th', {}, h)))), el('tbody', {}, topics)))
+        : el('p', { class: 'muted' }, 'No quizzes yet.')),
+    panel('Where students miss most',
+      el('p', { class: 'muted small' }, 'The slide or notebook section each missed question was written from: worth going over in class or office hours.'),
+      summary.missed.length
+        ? el('div', { class: 'table-wrap' }, el('table', { class: 'data' },
+          el('thead', {}, el('tr', {}, ['From', 'Missed', ''].map((h) => el('th', {}, h)))), el('tbody', {}, summary.missed.map(missedPlace))))
+        : el('p', { class: 'muted' }, 'Nothing missed yet.')),
+    (() => {
+      const p = panel('', el('p', { class: 'muted small' }, 'Students can mark a quiz question 👎 and say what\'s wrong with it. Tick "Looked at" once you\'ve checked one.'),
+        rated.length ? el('div', {}, rated) : el('p', { class: 'muted' }, 'None yet.'));
+      p.prepend(ratedHeading);
+      return p;
+    })(),
+    panel('All quizzes', el('p', { class: 'muted small' }, 'Click a row to see every question and the student\'s answers.'), filter,
+      rows.length
+        ? el('div', { class: 'table-wrap' }, el('table', { class: 'data' },
+          el('thead', {}, el('tr', {}, ['Started', 'Student', 'Topic', 'Kind', 'Score', 'Cost'].map((h) => el('th', {}, h)))), el('tbody', {}, rows)))
+        : el('p', { class: 'muted' }, 'No quizzes yet.'),
+      pager));
+};
+
+async function openQuizDetail(id) {
+  try {
+    const x = await call(`/api/admin/quizzes/${id}`);
+    if (currentTab !== 'quizzes') {
+      currentTab = 'quizzes';
+      document.querySelectorAll('#admin-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === 'quizzes'));
+      history.replaceState(null, '', '#quizzes');
+    }
+    content().replaceChildren(panel(`${x.scope_title} · ${x.kind === 'code' ? 'Code' : 'Concepts'} quiz${x.redo_of ? ' (redo)' : ''}`,
+      el('p', {}, el('button', { type: 'button', class: 'small', onclick: () => TAB_RENDERERS.quizzes() }, '← Back to the list'),
+        ' ', who(x), ' · started ', formatTime(x.created_at), ` · ${x.total ? quizScore(x) : 'nothing to ask'} · ${money(x.cost_usd, 4)} `,
+        el('button', { type: 'button', class: 'small danger', onclick: async () => {
+          if (!confirm('Delete this quiz and its answers? This can\'t be undone.')) return;
+          try {
+            await call(`/api/admin/quizzes/${id}`, { method: 'DELETE' });
+            toast('Deleted the quiz');
+            await TAB_RENDERERS.quizzes();
+          } catch (err) { toast(err.message, true); }
+        } }, 'Delete')),
+      ...x.questions.map((q, i) => quizQuestionView(q, i + 1))));
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
 // ================================================================== settings
 
 const EFFORT_LABELS = { '': 'Model default', low: 'Low (cheaper, fine for most questions)', medium: 'Medium', high: 'High (slower and more expensive)' };
@@ -859,6 +1024,7 @@ async function init() {
   } catch { /* ignore */ }
   document.querySelectorAll('#admin-tabs button').forEach((b) => b.addEventListener('click', () => {
     if (b.dataset.tab === 'conversations') { convState.studentId = null; convState.studentName = null; convState.offset = 0; }
+    if (b.dataset.tab === 'quizzes') { quizState.studentId = null; quizState.studentName = null; quizState.offset = 0; }
     showTab(b.dataset.tab);
   }));
   $('#logout-btn').addEventListener('click', async () => {
