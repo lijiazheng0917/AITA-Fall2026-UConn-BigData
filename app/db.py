@@ -148,6 +148,46 @@ CREATE TABLE IF NOT EXISTS exam_questions (
     answer_cost_usd  REAL NOT NULL DEFAULT 0,
     UNIQUE (assignment_id, qno)
 );
+
+-- "Quiz me": practice quizzes the AI writes from the course materials for one student (or the course staff,
+-- testing, when student_id is NULL), answered one question at a time (see quiz.py).
+CREATE TABLE IF NOT EXISTS quizzes (
+    id           INTEGER PRIMARY KEY,
+    student_id   INTEGER REFERENCES students(id) ON DELETE CASCADE,
+    is_staff     INTEGER NOT NULL DEFAULT 0,
+    kind         TEXT NOT NULL CHECK (kind IN ('concepts', 'code')),
+    scope        TEXT NOT NULL,                -- a folder of the course materials ("Week-08"), or "all"
+    scope_title  TEXT NOT NULL DEFAULT '',     -- "Week 8", "Final review"
+    size         INTEGER NOT NULL,             -- how many questions it's meant to have (5 or 10; a redo: its own)
+    redo_of      INTEGER REFERENCES quizzes(id) ON DELETE SET NULL,   -- the quiz whose missed questions this redoes
+    state        TEXT NOT NULL DEFAULT 'ready' CHECK (state IN ('checking', 'ready', 'done')),
+    model        TEXT,
+    cost_usd     REAL NOT NULL DEFAULT 0,      -- writing the questions and grading short answers
+    created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+    finished_at  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_quizzes_owner ON quizzes(student_id, is_staff, id);
+
+CREATE TABLE IF NOT EXISTS quiz_questions (
+    id           INTEGER PRIMARY KEY,
+    quiz_id      INTEGER NOT NULL REFERENCES quizzes(id) ON DELETE CASCADE,
+    position     INTEGER NOT NULL,             -- order in the quiz
+    type         TEXT NOT NULL CHECK (type IN ('choice', 'short', 'output', 'write')),
+    data         TEXT NOT NULL,                -- JSON: the question as written, with its answer
+    sources      TEXT NOT NULL DEFAULT '[]',   -- JSON: the course material excerpts it's about
+    dropped      INTEGER NOT NULL DEFAULT 0,   -- 1: not used (its code didn't run as written, or a spare)
+    answer       TEXT,                         -- the student's: an option's number, a short answer, a prediction, code
+    verdict      TEXT CHECK (verdict IN ('correct', 'partial', 'incorrect')),
+    feedback     TEXT,                         -- the AI's comment on a short answer
+    run_output   TEXT,                         -- code questions: what the code really printed (run in the browser)
+    answered_at  TEXT,
+    cost_usd     REAL NOT NULL DEFAULT 0,      -- grading a short answer
+    rating       INTEGER,                      -- the student's vote on the question: 1 = thumbs up, -1 = thumbs down
+    rating_note  TEXT,
+    rated_at     TEXT,
+    rating_seen  INTEGER NOT NULL DEFAULT 0,   -- course staff have looked at it
+    UNIQUE (quiz_id, position)
+);
 """
 
 

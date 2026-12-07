@@ -2,7 +2,7 @@
 
     .venv/bin/python tests/e2e_layout.py
 
-On Ask, Lectures, Assignments and Python practice, the list on the left can be dragged wider by its right edge,
+On Ask, Lectures, Assignments, Python practice and Quiz me, the list on the left can be dragged wider by its right edge,
 like the AI panels on the right: the width is kept after a reload, never squeezes the middle of the page, fits a
 smaller window (and comes back when the window grows), resets on a double-click, and on a phone there's no handle.
 On a smaller window the AI panels stay out of the way: the practice one opens below the top bar and has its own
@@ -29,6 +29,7 @@ PAGES = [               # tab, page, its list, the room its middle column keeps 
     ("lectures", "#lectures-view", "#deck-list", 320),
     ("assignments", "#assignments-view", "#assignment-list", 480),
     ("practice", "#practice-view", "#nb-list", 420),
+    ("quiz", "#quiz-view", "#quiz-list", 420),
 ]
 
 

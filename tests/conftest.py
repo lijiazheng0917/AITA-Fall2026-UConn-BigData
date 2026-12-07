@@ -27,6 +27,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "ADMIN_PASSWORD", STAFF_PASSWORD)
     search.index_manager.__init__()
     main.ACTIVE.clear()
+    main.QUIZ_BUSY.clear()
     for limiter in (security.student_login_limiter, security.staff_login_limiter, security.feedback_limiter,
                     security.password_limiter):
         limiter._hits.clear()

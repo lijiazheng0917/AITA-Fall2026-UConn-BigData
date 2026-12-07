@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
   <link rel="stylesheet" href="/static/vendor/highlight/github.min.css">
   <link rel="stylesheet" href="/static/vendor/codemirror/codemirror.css">
-  <link rel="stylesheet" href="/static/style.css?v=24">
+  <link rel="stylesheet" href="/static/style.css?v=25">
 </head>
 <body>
   <!-- ============ sign in ============ -->
@@ -54,6 +54,7 @@
         <button type="button" data-view="lectures">Lectures</button>
         <button type="button" data-view="assignments">Assignments</button>
         <button type="button" data-view="practice">Python practice</button>
+        <button type="button" data-view="quiz">Quiz me</button>
       </nav>
       <div class="topbar-right">
       <div class="quota hidden" id="quota" title="Each question deducts its actual cost from your budget">
@@ -96,6 +97,7 @@
           <button type="button" id="slide-next">Next →</button>
           <span class="spacer"></span>
           <span id="deck-title" class="muted small"></span>
+          <button type="button" id="slide-quiz" class="small hidden" title="Practice questions on this week's slides and notebooks">Quiz me</button>
         </div>
         <div class="slide-body">
           <div id="slide-thumbs" class="slide-thumbs" aria-label="Slides"></div>
@@ -141,6 +143,12 @@
           <button type="submit" id="asg-ask" class="primary">Ask</button>
         </form>
       </aside>
+    </div>
+
+    <!-- Quiz me: practice questions the AI writes from the slides and notebooks -->
+    <div id="quiz-view" class="quiz hidden">
+      <aside id="quiz-list" class="deck-list" aria-label="Quiz topics and your quizzes"></aside>
+      <main id="quiz-main" class="quiz-main"></main>
     </div>
 
     <!-- the student's own page -->
@@ -222,11 +230,12 @@
   <script src="/static/vendor/codemirror/matchbrackets.js"></script>
   <script src="/static/vendor/codemirror/closebrackets.js"></script>
   <script src="/static/vendor/codemirror/comment.js"></script>
-  <script src="/static/common.js?v=13"></script>
-  <script src="/static/practice.js?v=8"></script>
-  <script src="/static/lectures.js?v=10"></script>
+  <script src="/static/common.js?v=14"></script>
+  <script src="/static/practice.js?v=9"></script>
+  <script src="/static/lectures.js?v=11"></script>
   <script src="/static/assignments.js?v=11"></script>
   <script src="/static/profile.js?v=4"></script>
-  <script src="/static/app.js?v=15"></script>
+  <script src="/static/quiz.js?v=1"></script>
+  <script src="/static/app.js?v=16"></script>
 </body>
 </html>

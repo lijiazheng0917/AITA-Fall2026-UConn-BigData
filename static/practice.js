@@ -973,5 +973,5 @@ const Practice = (() => {
   }
 
   // flush: save a change made in the last moment now (the autosave waits a little), e.g. before signing out
-  return { start, openNotebookData, reveal, insertCode, flush: save };
+  return { start, openNotebookData, reveal, insertCode, flush: save, pyodideVersion: PYODIDE_VERSION };
 })();

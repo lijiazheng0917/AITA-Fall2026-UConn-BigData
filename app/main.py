@@ -7,6 +7,7 @@ import json
 import logging
 import mimetypes
 import os
+import random
 import re
 import secrets
 import shutil
@@ -26,10 +27,11 @@ from pydantic import BaseModel, Field
 
 from . import assignments, config, db, grades, llm, prompts, roster, security, slides
 from . import attachments as attachments_mod
+from . import quiz as quiz_mod
 from . import settings as settings_mod
 from .ingest import MAX_CHUNK_CHARS, display_outputs, notebook_cell_pieces, notebook_cells, notebook_model_text, notebook_title, notebook_view
 from .search import Hit, image_capable
-from .search import index_manager, material_files
+from .search import index_manager, material_files, natural_key
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("aita")
@@ -1033,9 +1035,8 @@ def _folder(rel: str) -> str:
 
 
 
-@app.get("/api/notebooks")
-async def list_notebooks(request: Request):
-    current_actor(request)
+def _course_notebooks() -> list[dict[str, Any]]:
+    """The course notebooks: [{name, title, folder, unsupported}] ("unsupported": packages the browser doesn't have)."""
     out = []
     for rel, path in material_files():
         if path.suffix.lower() != ".ipynb":
@@ -1047,6 +1048,12 @@ async def list_notebooks(request: Request):
         out.append({"name": rel, "title": notebook_title(nb, Path(rel).stem), "folder": _folder(rel),
                     "unsupported": _unsupported(nb)})
     return out
+
+
+@app.get("/api/notebooks")
+async def list_notebooks(request: Request):
+    current_actor(request)
+    return await asyncio.to_thread(_course_notebooks)
 
 
 @app.get("/api/lectures")
@@ -1107,6 +1114,292 @@ async def get_notebook(name: str, request: Request):
         cells.append(item)
     rel = path.relative_to(config.MATERIALS_DIR.resolve()).as_posix()
     return {"name": rel, "title": notebook_title(nb, path.stem), "cells": cells, "unsupported": _unsupported(nb)}
+
+
+# ======================================================================= Quiz me (students)
+
+QUIZ_BUSY: set[str] = set()             # actors whose quiz is being written, or whose short answer is being graded
+QUIZ_TOKENS = {5: 6000, 10: 10000}      # room for the model's reply when it writes a quiz (it pays only for what's used)
+
+
+class QuizIn(BaseModel):
+    kind: Literal["concepts", "code"]
+    scope: str = Field(min_length=1, max_length=300)     # a folder of the course materials, or "all"
+    size: Literal[5, 10] = 5
+
+
+class QuizRun(BaseModel):
+    """What the browser found when it ran a code question: what the code printed (or its error), or whether a task's
+    solution passes its checks and its starter code doesn't."""
+    position: int = Field(ge=1, le=100)
+    output: str | None = Field(default=None, max_length=20000)
+    error: str | None = Field(default=None, max_length=20000)
+    solution_ok: bool | None = None
+    starter_fails: bool | None = None
+
+
+class QuizCheckedIn(BaseModel):
+    results: list[QuizRun] = Field(default_factory=list, max_length=40)
+
+
+class QuizAnswerIn(BaseModel):
+    answer: str = Field(default="", max_length=20000)   # an option's number, a short answer, a prediction, or code
+    passed: bool | None = None                          # "complete the code": whether the student's code passed
+    output: str | None = Field(default=None, max_length=20000)   # ... and what running the checks printed
+
+
+class QuizRatingIn(BaseModel):
+    rating: Literal[-1, 0, 1]                           # 1 thumbs up, -1 thumbs down, 0 takes the vote back
+    note: str | None = Field(default=None, max_length=1000)
+
+
+def _quiz_owner(actor: Actor) -> int | None:
+    return actor.student["id"] if actor.student is not None else None
+
+
+def _my_quiz(conn: sqlite3.Connection, actor: Actor, quiz_id: int) -> sqlite3.Row:
+    where, args = quiz_mod.owner_filter(_quiz_owner(actor))
+    row = conn.execute(f"SELECT * FROM quizzes WHERE id = ? AND {where}", (quiz_id, *args)).fetchone()
+    if not row:
+        raise HTTPException(404, "Quiz not found.")
+    return row
+
+
+def _charge(conn: sqlite3.Connection, actor: Actor, cost: float) -> None:
+    if actor.student is not None and cost > 0:
+        conn.execute("UPDATE students SET spent_usd = spent_usd + ? WHERE id = ?", (cost, actor.student["id"]))
+
+
+def _quota_now(actor: Actor) -> dict[str, float] | None:
+    s = settings_mod.load()
+    if actor.student is None or not s.show_budget:
+        return None
+    refreshed = _load_student(actor.student["id"])
+    return student_quota(refreshed, s) if refreshed else None
+
+
+def _check_budget(actor: Actor) -> None:
+    if actor.student is not None and student_quota(actor.student, settings_mod.load())["remaining_usd"] <= 0:
+        raise HTTPException(402, "You've reached your usage limit. Please contact your TA if you need more.")
+
+
+def _quiz_response(actor: Actor, quiz_id: int, **extra: Any) -> dict[str, Any]:
+    with db.get_conn() as conn:
+        payload = quiz_mod.quiz_payload(conn, _my_quiz(conn, actor, quiz_id), _with_links)
+    return {**payload, "quota": _quota_now(actor), **extra}
+
+
+async def _model_cost(usage: dict[str, Any] | None, model: str) -> float:
+    return llm.cost_from_usage(usage, await llm.get_model_info(model))
+
+
+async def _effort(s: settings_mod.Settings) -> str | None:
+    """The reasoning effort set for answers, when the model has one (as for answers in Ask)."""
+    supported = ((await llm.get_model_info(s.model)) or {}).get("supported_parameters") or []
+    return s.reasoning_effort if s.reasoning_effort and "reasoning" in supported else None
+
+
+@app.get("/api/quiz/scopes")
+async def quiz_scopes(request: Request):
+    """What a quiz can be about: "Final review" (everything), then each week of slides and notebooks."""
+    current_actor(request)
+    return quiz_mod.scopes(await asyncio.to_thread(_course_notebooks))
+
+
+@app.get("/api/quizzes")
+async def list_my_quizzes(request: Request):
+    actor = current_actor(request)
+    where, args = quiz_mod.owner_filter(_quiz_owner(actor))
+    with db.get_conn() as conn:
+        rows = conn.execute(f"SELECT * FROM quizzes WHERE {where} AND state != 'checking' ORDER BY id DESC LIMIT 100",
+                            args).fetchall()
+        items = [quiz_mod.list_item(conn, r) for r in rows]
+    return [i for i in items if i["total"]]
+
+
+@app.post("/api/quizzes")
+async def new_quiz(body: QuizIn, request: Request):
+    """Write a quiz on a topic: a different sample of its slides and notebooks each time, avoiding the student's recent
+    questions. A code quiz then goes to the browser, which runs its code before the student sees it."""
+    actor = current_actor(request)
+    _check_budget(actor)
+    s = settings_mod.load()
+    notebooks = await asyncio.to_thread(_course_notebooks)
+    scope = next((x for x in quiz_mod.scopes(notebooks) if x["id"] == body.scope), None)
+    if not scope:
+        raise HTTPException(404, "There are no course materials on this topic.")
+    if not scope[body.kind]:
+        raise HTTPException(400, "This topic has no code that runs in the browser (it needs PyTorch, say). Try a concepts quiz."
+                            if body.kind == "code" else "There's nothing to make a quiz from on this topic yet.")
+    chunks = quiz_mod.quiz_chunks(body.scope)
+    if body.kind == "code":
+        chunks = quiz_mod.code_chunks(chunks, {n["name"] for n in notebooks if not n["unsupported"]})
+    rng = random.Random()
+    excerpts = quiz_mod.sample(chunks, quiz_mod.EXCERPTS[(body.kind, body.size)], rng)
+    if actor.lock_key in QUIZ_BUSY:
+        raise HTTPException(429, "Your last quiz is still being written. Please wait a moment.")
+    QUIZ_BUSY.add(actor.lock_key)
+    owner = _quiz_owner(actor)
+    cost, model, questions, failure = 0.0, None, [], None
+    try:
+        if not config.OPENROUTER_API_KEY:
+            questions = quiz_mod.demo_questions(body.kind, body.size, excerpts, rng)
+        else:
+            model = s.model
+            with db.get_conn() as conn:
+                previous = quiz_mod.recent_questions(conn, owner, body.kind, body.scope)
+            prompt = quiz_mod.write_prompt(body.kind, body.size, excerpts, previous)
+            system = quiz_mod.SYSTEM.format(course=s.course_name)
+            effort = await _effort(s)
+            for _ in range(2):                       # once more if the reply had no usable questions
+                try:
+                    text, usage = await quiz_mod.complete_json(model, system, prompt, QUIZ_TOKENS[body.size], effort)
+                except llm.LLMError as exc:
+                    log.warning("quiz: LLM error (status %s): %s", exc.status, exc)
+                    failure = _friendly_llm_error(exc)
+                    break
+                cost += await _model_cost(usage, model)
+                questions = quiz_mod.parse_questions(text, body.kind, body.size, len(excerpts), rng)
+                if questions:
+                    break
+        stored = [(q, quiz_mod.excerpt_sources(q, excerpts, SNIPPET_CHARS), None) for q in questions]
+        if stored or cost:          # a quiz with nothing usable is kept too, so what it cost is on record
+            with db.transaction() as conn:
+                _charge(conn, actor, cost)
+                quiz_id = quiz_mod.save_quiz(conn, student_id=owner, kind=body.kind, scope=body.scope, size=body.size,
+                                             model=model, cost=cost, questions=stored,
+                                             checking=body.kind == "code" and bool(stored))
+    finally:
+        QUIZ_BUSY.discard(actor.lock_key)
+    if not stored:
+        raise HTTPException(502, failure or "The AI couldn't write a good quiz this time. Please try again.")
+    return _quiz_response(actor, quiz_id)
+
+
+@app.post("/api/quizzes/{quiz_id}/checked")
+async def quiz_checked(quiz_id: int, body: QuizCheckedIn, request: Request):
+    """The browser ran a new code quiz's code: keep the questions that work as written (see quiz.finish_checking)."""
+    actor = current_actor(request)
+    with db.transaction() as conn:
+        quiz = _my_quiz(conn, actor, quiz_id)
+        if quiz["state"] != "checking":
+            raise HTTPException(409, "This quiz has already been checked.")
+        kept = quiz_mod.finish_checking(conn, quiz, {r.position: r.model_dump() for r in body.results})
+    if not kept:
+        return _quiz_response(actor, quiz_id, error="None of this quiz's code ran the way the AI wrote it, so there "
+                              "was nothing to ask. Please try again.")
+    return _quiz_response(actor, quiz_id)
+
+
+@app.get("/api/quizzes/{quiz_id}")
+async def get_quiz(quiz_id: int, request: Request):
+    return _quiz_response(current_actor(request), quiz_id)
+
+
+@app.post("/api/quizzes/{quiz_id}/questions/{position}/answer")
+async def answer_quiz_question(quiz_id: int, position: int, body: QuizAnswerIn, request: Request):
+    """Check one answer: a multiple-choice option or a prediction of what code prints here, a "complete the code"
+    task by its checks (run in the browser), a short answer by the AI. A question is answered once."""
+    actor = current_actor(request)
+    with db.get_conn() as conn:
+        quiz = _my_quiz(conn, actor, quiz_id)
+        row = conn.execute("SELECT * FROM quiz_questions WHERE quiz_id = ? AND position = ? AND dropped = 0",
+                           (quiz_id, position)).fetchone()
+    if not row:
+        raise HTTPException(404, "Question not found.")
+    if quiz["state"] == "checking":
+        raise HTTPException(409, "This quiz's code is still being checked.")
+    if row["verdict"]:
+        raise HTTPException(409, "You've already answered this question.")
+    data = json.loads(row["data"])
+    answer, cost, feedback, run_output = body.answer, 0.0, None, None
+    if row["type"] == "choice":
+        try:
+            choice = int(answer)
+        except ValueError:
+            choice = -1
+        if not 0 <= choice < len(data["options"]):
+            raise HTTPException(400, "Pick one of the options.")
+        answer, verdict = str(choice), "correct" if choice == data["answer"] else "incorrect"
+    elif row["type"] == "output":
+        answer = answer.strip("\n")
+        if not answer.strip():
+            raise HTTPException(400, "Write down what you think it prints first.")
+        verdict = "correct" if quiz_mod.same_output(answer, row["run_output"] or "") else "incorrect"
+    elif row["type"] == "write":
+        if body.passed is None:
+            raise HTTPException(400, "Run the checks first.")
+        verdict, run_output = ("correct" if body.passed else "incorrect"), (body.output or "")[:5000]
+    else:
+        answer = answer.strip()
+        if not answer:
+            raise HTTPException(400, "Write your answer first.")
+        if len(answer) > 3000:
+            raise HTTPException(400, "Please keep your answer under 3,000 characters.")
+        _check_budget(actor)
+        if actor.lock_key in QUIZ_BUSY:
+            raise HTTPException(429, "Your last answer is still being graded. Please wait a moment.")
+        QUIZ_BUSY.add(actor.lock_key)
+        try:
+            if not config.OPENROUTER_API_KEY:
+                verdict, feedback = quiz_mod.demo_grade(data, answer)
+            else:
+                s = settings_mod.load()
+                prompt = quiz_mod.short_prompt(data, json.loads(row["sources"] or "[]"), answer)
+                try:
+                    text, usage = await quiz_mod.complete_json(
+                        s.model, quiz_mod.SHORT_SYSTEM.format(course=s.course_name), prompt, 2000, await _effort(s))
+                except llm.LLMError as exc:
+                    log.warning("quiz grading: LLM error (status %s): %s", exc.status, exc)
+                    raise HTTPException(502, _friendly_llm_error(exc))
+                cost = await _model_cost(usage, s.model)
+                graded = quiz_mod.parse_grade(text)
+                if not graded:
+                    with db.transaction() as conn:
+                        _charge(conn, actor, cost)
+                        conn.execute("UPDATE quizzes SET cost_usd = cost_usd + ? WHERE id = ?", (cost, quiz_id))
+                    raise HTTPException(502, "The AI couldn't grade this answer. Please try again.")
+                verdict, feedback = graded
+        finally:
+            QUIZ_BUSY.discard(actor.lock_key)
+    with db.transaction() as conn:
+        if conn.execute("SELECT verdict FROM quiz_questions WHERE id = ?", (row["id"],)).fetchone()["verdict"]:
+            raise HTTPException(409, "You've already answered this question.")    # in another tab, say
+        quiz_mod.record_answer(conn, quiz, row, answer, verdict, feedback=feedback, run_output=run_output, cost=cost)
+        _charge(conn, actor, cost)
+    return _quiz_response(actor, quiz_id)
+
+
+@app.post("/api/quizzes/{quiz_id}/redo")
+async def redo_quiz(quiz_id: int, request: Request):
+    """A new quiz with the questions of this one that weren't answered right (free: nothing new is written)."""
+    actor = current_actor(request)
+    with db.transaction() as conn:
+        quiz = _my_quiz(conn, actor, quiz_id)
+        questions = quiz_mod.redo_questions(conn, quiz, random.Random())
+        if not questions:
+            raise HTTPException(400, "There's nothing to redo: you got all of these right.")
+        new_id = quiz_mod.save_quiz(conn, student_id=_quiz_owner(actor), kind=quiz["kind"], scope=quiz["scope"],
+                                    size=len(questions), model=quiz["model"], cost=0.0, questions=questions,
+                                    redo_of=quiz["id"])
+    return _quiz_response(actor, new_id)
+
+
+@app.put("/api/quiz-questions/{question_id}/rating")
+async def rate_quiz_question(question_id: int, body: QuizRatingIn, request: Request):
+    """A thumbs up or down on a question of one of your own quizzes; a thumbs down can say what was wrong with it."""
+    actor = current_actor(request)
+    where, args = quiz_mod.owner_filter(_quiz_owner(actor), "q")
+    note = (body.note or "").strip() if body.rating == -1 else ""
+    with db.get_conn() as conn:
+        found = conn.execute(f"SELECT qq.id FROM quiz_questions qq JOIN quizzes q ON q.id = qq.quiz_id "
+                             f"WHERE qq.id = ? AND {where}", (question_id, *args)).fetchone()
+        if not found:
+            raise HTTPException(404, "Question not found.")
+        conn.execute("UPDATE quiz_questions SET rating = ?, rating_note = ?, rating_seen = 0, "
+                     "rated_at = CASE WHEN ? IS NULL THEN NULL ELSE datetime('now') END WHERE id = ?",
+                     (body.rating or None, note or None, body.rating or None, question_id))
+    return {"rating": body.rating or None, "rating_note": note or None}
 
 
 # ======================================================================= assignments (students)
@@ -1644,16 +1937,22 @@ async def admin_overview(request: Request):
         data = {
             "students": one("SELECT COUNT(*) FROM students"),
             "active_students": one(
-                "SELECT COUNT(DISTINCT student_id) FROM conversations WHERE is_staff = 0 AND student_id IS NOT NULL"),
+                "SELECT COUNT(*) FROM (SELECT student_id FROM conversations WHERE is_staff = 0 AND student_id IS NOT NULL "
+                "UNION SELECT student_id FROM quizzes WHERE is_staff = 0 AND student_id IS NOT NULL)"),
             "questions": one(
                 "SELECT COUNT(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id "
                 "WHERE m.role = 'user' AND c.is_staff = 0"),
-            "student_cost_usd": one(
-                "SELECT COALESCE(SUM(m.cost_usd), 0) FROM messages m JOIN conversations c "
-                "ON c.id = m.conversation_id WHERE c.is_staff = 0"),
+            "student_cost_usd": one(   # answers, and writing quizzes and grading their short answers
+                "SELECT (SELECT COALESCE(SUM(m.cost_usd), 0) FROM messages m JOIN conversations c "
+                "ON c.id = m.conversation_id WHERE c.is_staff = 0) "
+                "+ (SELECT COALESCE(SUM(cost_usd), 0) FROM quizzes WHERE is_staff = 0)"),
             "staff_cost_usd": one(
-                "SELECT COALESCE(SUM(m.cost_usd), 0) FROM messages m JOIN conversations c "
-                "ON c.id = m.conversation_id WHERE c.is_staff = 1"),
+                "SELECT (SELECT COALESCE(SUM(m.cost_usd), 0) FROM messages m JOIN conversations c "
+                "ON c.id = m.conversation_id WHERE c.is_staff = 1) "
+                "+ (SELECT COALESCE(SUM(cost_usd), 0) FROM quizzes WHERE is_staff = 1)"),
+            "quizzes": one("SELECT COUNT(*) FROM quizzes q WHERE is_staff = 0 AND EXISTS (SELECT 1 FROM quiz_questions qq "
+                           "WHERE qq.quiz_id = q.id AND qq.verdict IS NOT NULL)"),
+            "quiz_down_new": one("SELECT COUNT(*) FROM quiz_questions WHERE rating = -1 AND rating_seen = 0"),
             "total_budget_usd": one(
                 "SELECT COALESCE(SUM(COALESCE(budget_usd, ?)), 0) FROM students WHERE disabled = 0",
                 s.default_budget_usd),
@@ -1937,6 +2236,114 @@ async def admin_conversation(conv_id: int, request: Request):
         if not conv:
             raise HTTPException(404, "Conversation not found.")
         return {**dict(conv), "messages": _messages_payload(conn, conv_id, admin=True)}
+
+
+# ======================================================================= admin: quizzes
+
+@app.get("/api/admin/quizzes")
+async def admin_quizzes(request: Request, limit: int = 50, offset: int = 0, student_id: int | None = None):
+    """Everyone's quizzes, newest first: who, the topic, the score so far and what it cost."""
+    require_staff(request)
+    limit = max(1, min(limit, 200))
+    where, args = ("WHERE q.student_id = ?", [student_id]) if student_id is not None else ("", [])
+    with db.get_conn() as conn:
+        rows = conn.execute(
+            f"SELECT q.*, s.name, s.student_no FROM quizzes q LEFT JOIN students s ON s.id = q.student_id "
+            f"{where} ORDER BY q.id DESC LIMIT ? OFFSET ?", (*args, limit + 1, max(0, offset))).fetchall()
+        items = [{**quiz_mod.list_item(conn, r), "is_staff": r["is_staff"], "name": r["name"],
+                  "student_no": r["student_no"], "cost_usd": r["cost_usd"]} for r in rows[:limit]]
+    return {"items": items, "has_more": len(rows) > limit}
+
+
+@app.get("/api/admin/quizzes/{quiz_id}")
+async def admin_quiz(quiz_id: int, request: Request):
+    """One quiz with every question, the student's answers and how they were graded."""
+    require_staff(request)
+    with db.get_conn() as conn:
+        quiz = conn.execute("SELECT q.*, s.name, s.student_no FROM quizzes q LEFT JOIN students s ON s.id = q.student_id "
+                            "WHERE q.id = ?", (quiz_id,)).fetchone()
+        if not quiz:
+            raise HTTPException(404, "Quiz not found.")
+        payload = quiz_mod.quiz_payload(conn, quiz, _with_links, reveal=True)
+        notes = {r["id"]: r["rating_note"] for r in conn.execute(
+            "SELECT id, rating_note FROM quiz_questions WHERE quiz_id = ?", (quiz_id,))}
+    for q in payload["questions"]:
+        q["rating_note"] = notes.get(q["id"])
+    return {**payload, "is_staff": quiz["is_staff"], "name": quiz["name"], "student_no": quiz["student_no"],
+            "cost_usd": quiz["cost_usd"], "model": quiz["model"]}
+
+
+@app.delete("/api/admin/quizzes/{quiz_id}")
+async def admin_delete_quiz(quiz_id: int, request: Request):
+    """Delete a quiz (a test, say). What it cost stays counted in the student's spending."""
+    require_staff(request)
+    with db.get_conn() as conn:
+        cur = conn.execute("DELETE FROM quizzes WHERE id = ?", (quiz_id,))
+    if cur.rowcount == 0:
+        raise HTTPException(404, "Quiz not found.")
+    return {"ok": True}
+
+
+@app.get("/api/admin/quiz-summary")
+async def admin_quiz_summary(request: Request):
+    """How students do on each topic (not counting staff tests), the slides and notebook sections behind the
+    questions they miss most, and the questions they marked 👎."""
+    require_staff(request)
+    with db.get_conn() as conn:
+        quizzes = conn.execute("SELECT * FROM quizzes WHERE is_staff = 0 ORDER BY id").fetchall()
+        answered = conn.execute(
+            "SELECT qq.sources, qq.verdict FROM quiz_questions qq JOIN quizzes q ON q.id = qq.quiz_id "
+            "WHERE q.is_staff = 0 AND qq.dropped = 0 AND qq.verdict IS NOT NULL").fetchall()
+        rated = conn.execute(
+            "SELECT qq.*, q.kind, q.scope_title, q.is_staff, s.name, s.student_no FROM quiz_questions qq "
+            "JOIN quizzes q ON q.id = qq.quiz_id LEFT JOIN students s ON s.id = q.student_id "
+            "WHERE qq.rating = -1 ORDER BY qq.rated_at DESC, qq.id DESC LIMIT 200").fetchall()
+        topics: dict[str, dict[str, Any]] = {}
+        for quiz in quizzes:
+            item = quiz_mod.list_item(conn, quiz)
+            if not item["total"]:
+                continue
+            t = topics.setdefault(quiz["scope"], {"scope": quiz["scope"], "title": quiz["scope_title"], "quizzes": 0,
+                                                  "students": set(), "points": 0.0, "answered": 0, "concepts": 0, "code": 0})
+            t["quizzes"] += 1
+            t[quiz["kind"]] += 1
+            t["students"].add(quiz["student_id"])
+            t["points"] += item["points"]
+            t["answered"] += item["answered"]
+        rated_items = [{**quiz_mod.question_payload(r, _with_links, reveal=True), "quiz_id": r["quiz_id"],
+                        "kind": r["kind"], "scope_title": r["scope_title"], "is_staff": r["is_staff"], "name": r["name"],
+                        "student_no": r["student_no"], "note": r["rating_note"] or "", "rated_at": r["rated_at"],
+                        "seen": bool(r["rating_seen"])} for r in rated]
+    places: dict[tuple[str, str], dict[str, Any]] = {}
+    for r in answered:
+        sources = json.loads(r["sources"] or "[]")
+        if not sources:
+            continue
+        first = sources[0]
+        place = places.setdefault((first["source"], first["location"]), {"source": {**first, "n": 1}, "asked": 0, "missed": 0})
+        place["asked"] += 1
+        place["missed"] += quiz_mod.POINTS[r["verdict"]] < 1
+    missed = sorted((p for p in places.values() if p["missed"]), key=lambda p: (-p["missed"], -p["asked"]))[:15]
+    for p in missed:
+        p["source"] = _with_links([p["source"]])[0]
+    return {
+        "topics": [{**t, "students": len(t["students"]),
+                    "average": round(t["points"] / t["answered"], 3) if t["answered"] else None}
+                   for t in sorted(topics.values(), key=lambda t: (t["scope"] != quiz_mod.ALL, natural_key(t["scope"])))],
+        "missed": missed,
+        "rated": rated_items,
+    }
+
+
+@app.put("/api/admin/quiz-ratings/{question_id}/seen")
+async def admin_quiz_rating_seen(question_id: int, body: SeenIn, request: Request):
+    require_staff(request)
+    with db.get_conn() as conn:
+        cur = conn.execute("UPDATE quiz_questions SET rating_seen = ? WHERE id = ? AND rating IS NOT NULL",
+                           (1 if body.seen else 0, question_id))
+    if cur.rowcount == 0:
+        raise HTTPException(404, "Rated question not found.")
+    return {"ok": True}
 
 
 # ======================================================================= admin: materials
