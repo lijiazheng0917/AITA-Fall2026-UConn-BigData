@@ -112,12 +112,78 @@ def test_questions_from_the_model_are_checked_and_tidied():
     concepts = assemble([q("choice", i) for i in range(6)] + [q("short", i) for i in range(3)], "concepts", 5, rng)
     assert sorted(x["type"] for x in concepts) == ["choice"] * 4 + ["short"]
     assert len(assemble([q("choice", i) for i in range(6)], "concepts", 5, rng)) == 5    # no short ones: all choice
-    code = assemble([q("output", i) for i in range(5)] + [q("write", i) for i in range(3)], "code", 5, rng)
+    code = assemble([q("output", i) for i in range(7)] + [q("write", i) for i in range(5)], "code", 5, rng)
     assert [(x["type"], x["n"]) for x in code] == [("output", 0), ("write", 0), ("output", 1), ("write", 1),
-                                                    ("output", 2), ("output", 3), ("output", 4), ("write", 2)]
+                                                    ("output", 2), ("output", 3), ("output", 4), ("output", 5),
+                                                    ("write", 2), ("write", 3)]
     reply = 'Sure! ```json\n{"questions": [{"type": "short", "question": "Why?", "key_points": ["k"]}]}\n```'
     assert [x["type"] for x in parse_questions(reply, "concepts", 5, 3, rng)] == ["short"]
     assert parse_questions("no JSON here", "concepts", 5, 3, rng) == []
+
+
+
+def test_latex_in_the_models_json_survives():
+    from app.quiz import _text, json_object
+
+    # single backslashes aren't valid JSON escapes: they're read as backslashes (and \\ and \u stay as they are)
+    data = json_object(r'{"x": "What does $\sigma$ do? $\\sigma$ too, and café", "y": "$\underline{a}$"}')
+    assert data == {"x": "What does $\\sigma$ do? $\\sigma$ too, and café", "y": "$\\underline{a}$"}
+    # escapes JSON does know turn into control characters: inside math they go back to LaTeX; elsewhere they stay
+    data = json_object(r'{"x": "$\tau$, $\frac{1}{2}$ and $\beta$, $\nabla f$; then a new line:\nok"}')
+    assert _text(data["x"], 500) == "$\\tau$, $\\frac{1}{2}$ and $\\beta$, $\\nabla f$; then a new line:\nok"
+    assert json_object("no JSON here") is None and json_object('{"x": [1, 2') is None
+
+
+def test_quizzes_are_written_without_the_models_reasoning(monkeypatch):
+    import asyncio
+
+    import httpx
+
+    from app import llm
+    from app.quiz import complete_json
+
+    sent = []
+
+    async def fake_post(self, url, json=None, headers=None):
+        sent.append(json)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}], "usage": {"cost": 0.001}},
+                              request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    asyncio.run(llm.complete("m", [], 100, reasoning_effort="off"))
+    asyncio.run(llm.complete("m", [], 100, reasoning_effort="low"))
+    asyncio.run(llm.complete("m", [], 100))
+    assert [s.get("reasoning") for s in sent] == [{"enabled": False}, {"effort": "low"}, None]
+
+    calls = []
+
+    async def picky(model, messages, max_tokens, reasoning_effort=None):   # a model that can't turn reasoning off
+        calls.append(reasoning_effort)
+        if reasoning_effort == "off":
+            raise llm.LLMError("Reasoning is mandatory for this endpoint and cannot be disabled.", 400)
+        return '{"questions": []}', {"cost": 0.001}
+
+    monkeypatch.setattr(llm, "complete", picky)
+    assert asyncio.run(complete_json("m", "system", "prompt", 100))[0] == '{"questions": []}'
+    assert calls == ["off", None]
+
+    async def broken(model, messages, max_tokens, reasoning_effort=None):
+        raise llm.LLMError("insufficient credits", 402)
+
+    monkeypatch.setattr(llm, "complete", broken)
+    with pytest.raises(llm.LLMError):
+        asyncio.run(complete_json("m", "system", "prompt", 100))
+
+
+def test_the_prompts_ask_for_exam_level_questions():
+    from app.quiz import SHORT_PROMPT, write_prompt
+
+    concepts, code = write_prompt("concepts", 5, [], []), write_prompt("code", 5, [], [])
+    assert "exam level" in concepts and "List three" in concepts and "small numbers" in concepts
+    assert "exam level" in code and "one to four lines" in code and "type(e).__name__" in code
+    assert "never refer to \"the figure\"" in concepts and "work out in their head" in code
+    assert "your own small examples" in concepts and "your own small data" in code
+    assert "any correct ones count" in SHORT_PROMPT
 
 
 # ---------------------------------------------------------------- topics
@@ -190,7 +256,7 @@ def test_a_concepts_quiz_from_start_to_finish(client):
 def test_a_code_quiz_keeps_only_questions_whose_code_runs_as_written(client):
     setup_student(client)
     quiz = client.post("/api/quizzes", json={"kind": "code", "scope": "all", "size": 5}).json()
-    assert quiz["state"] == "checking" and len(quiz["questions"]) == 8     # 5 wanted, 3 spares
+    assert quiz["state"] == "checking" and len(quiz["questions"]) == 10    # 5 wanted, 5 spares
     write = next(q for q in quiz["questions"] if q["type"] == "write")
     assert write["solution"] and write["tests"] and write["starter"]       # the browser needs these to check it
     first = quiz["questions"][0]
@@ -264,6 +330,7 @@ def test_writing_and_grading_cost_the_student(client, monkeypatch):
     ]}), json.dumps({"verdict": "partial", "feedback": "Close, but say why."})]
 
     async def fake_complete(model, messages, max_tokens, reasoning_effort=None):
+        assert reasoning_effort == "off"                  # no reasoning first: it's slower and can use up the reply
         prompts.append(messages[-1]["content"])
         return replies.pop(0), {"prompt_tokens": 1000, "completion_tokens": 300, "cost": 0.002}
 

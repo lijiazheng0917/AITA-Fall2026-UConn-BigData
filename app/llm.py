@@ -124,9 +124,12 @@ async def complete(
     max_tokens: int,
     reasoning_effort: str | None = None,
 ) -> tuple[str, dict[str, Any] | None]:
-    """A non-streaming chat completion. Returns (text, usage)."""
+    """A non-streaming chat completion. Returns (text, usage). reasoning_effort "off" asks the model not to reason
+    first (its reasoning would count against max_tokens, and can use them all up)."""
     payload: dict[str, Any] = {"model": model, "messages": messages, "max_tokens": max_tokens}
-    if reasoning_effort:
+    if reasoning_effort == "off":
+        payload["reasoning"] = {"enabled": False}
+    elif reasoning_effort:
         payload["reasoning"] = {"effort": reasoning_effort}
     timeout = httpx.Timeout(connect=15.0, read=180.0, write=60.0, pool=60.0)
     async with httpx.AsyncClient(timeout=timeout) as client:
