@@ -36,7 +36,7 @@ MIX = {                                       # what a quiz is made of
     ("code", 5): {"output": 3, "write": 2},
     ("code", 10): {"output": 6, "write": 4},
 }
-SPARES = {"output": 2, "write": 1}            # extra code questions, in case some don't run as written
+SPARES = {"output": 3, "write": 2}            # extra code questions, in case some don't run as written
 EXCERPTS = {("concepts", 5): 7, ("concepts", 10): 12, ("code", 5): 6, ("code", 10): 10}
 MIN_EXCERPT_CHARS = 200
 POINTS = {"correct": 1.0, "partial": 0.5, "incorrect": 0.0}
