@@ -14,6 +14,7 @@ questions are listed for the AI so it doesn't repeat them.
 from __future__ import annotations
 
 import json
+import math
 import random
 import re
 import sqlite3
@@ -161,7 +162,7 @@ CODE_PROMPT = """Here are excerpts from the course's Python notebooks, numbered:
 Write Python practice questions on what these notebooks teach, for students reviewing for the course's exam: {n_output} "what does this print?" questions and {n_write} "complete the code" tasks. Ask at exam level: short, one idea each, the kind of behavior a student should know without running the code (how an index, slice, mask, method, shape or axis works), not long programs or long arithmetic. The code runs in a browser with Python 3, numpy, pandas, scipy, scikit-learn and matplotlib: no internet, no files, no PyTorch.
 
 "What does this print?" (type "output"):
-- "code": the imports, a small array, list, Series or DataFrame, then one to four lines that use it and print with print(). It must print at most five short lines that a student can work out in their head: no random numbers (seeded or not), no time, input or files, no scores or accuracies of models trained on real datasets, no long decimals. If the point is an error, catch it and print the error's name: print(type(e).__name__).
+- "code": the imports, a small array, list, Series or DataFrame, then one to four lines that use it and print with print(). It must print at most five short lines that a student can work out in their head: no random numbers (seeded or not), no time, input or files, no IPython magics (%timeit and the like), no scores or accuracies of models trained on real datasets, and no long decimals (round them to two places). If the point is an error, catch it and print the error's name: print(type(e).__name__).
 - "expected_output": exactly what it prints, character for character.
 - "explanation": why it prints that, step by step, in 2 to 4 sentences.
 
@@ -423,34 +424,41 @@ def demo_questions(kind: str, size: int, excerpts: list[Chunk], rng: random.Rand
 # ---------------------------------------------------------------- checking answers
 
 _OUT_TOKEN = re.compile(r"[\[\](){},:;]|[^\s\[\](){},:;]+")
-_FOOTER = re.compile(r"^(?:Name: .*)?(?:,\s*)?(?:Length: \d+,\s*)?dtype: \w+$")
+_FOOTER = re.compile(r"^(?:(?:Name|Length|Freq): [^,]*,\s*)*dtype: \w+$|^Name: [^,]*$")   # what pandas prints under a Series
+
+
+def _decimals(token: str) -> int:
+    return len(token.split(".", 1)[1]) if "." in token and "e" not in token.lower() else 0
+
+
+def _same_number(x: str, y: str) -> bool:
+    """1. and 1.0, NaN and nan; and a number rounded to fewer decimals (101.63 for 101.633517, not 3 for 3.4)."""
+    try:
+        a, b = float(x), float(y)
+    except ValueError:
+        return False
+    if a == b or (math.isnan(a) and math.isnan(b)):
+        return True
+    places = min(_decimals(x), _decimals(y))
+    return places > 0 and abs(a - b) <= 0.5 * 10 ** -places + 1e-12
 
 
 def _same_tokens(a: list[str], b: list[str]) -> bool:
-    if len(a) != len(b):
-        return False
-    for x, y in zip(a, b):
-        if x == y or x.strip("'\"") == y.strip("'\""):
-            continue
-        try:
-            if float(x) == float(y):           # 1. and 1.0, 0.50 and 0.5
-                continue
-        except ValueError:
-            pass
-        return False
-    return True
+    return len(a) == len(b) and all(
+        x == y or x.strip("'\"") == y.strip("'\"") or _same_number(x, y) for x, y in zip(a, b))
+
+
+def _without_footers(text: str) -> str:
+    return "\n".join(line for line in text.splitlines() if not _FOOTER.match(line.strip()))
 
 
 def same_output(prediction: str, actual: str) -> bool:
     """Whether a student's prediction of what code prints is right. Spacing and line breaks don't matter (NumPy lines
-    up its columns with spaces), nor quotes around strings or how a number is written (1. or 1.0); a pandas Series'
-    last line ("dtype: int64") may be left out."""
-    mine = _OUT_TOKEN.findall(prediction)
-    lines = actual.rstrip().splitlines()
-    candidates = [actual]
-    if lines and _FOOTER.match(lines[-1].strip()):
-        candidates.append("\n".join(lines[:-1]))
-    return any(_same_tokens(mine, _OUT_TOKEN.findall(c)) for c in candidates)
+    up its columns with spaces), nor quotes around strings, how a number is written (1. or 1.0, NaN or nan) or
+    rounding it to fewer decimals; the lines pandas prints under a Series ("Name: area, dtype: int64") may be left
+    out."""
+    return any(_same_tokens(_OUT_TOKEN.findall(p), _OUT_TOKEN.findall(a))
+               for p in (prediction, _without_footers(prediction)) for a in (actual, _without_footers(actual)))
 
 
 SHORT_SYSTEM = ("You grade students' short answers to practice questions in {course}. You are fair and encouraging, but "
