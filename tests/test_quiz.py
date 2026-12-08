@@ -120,6 +120,71 @@ def test_questions_from_the_model_are_checked_and_tidied():
     assert parse_questions("no JSON here", "concepts", 5, 3, rng) == []
 
 
+
+def test_latex_in_the_models_json_survives():
+    from app.quiz import _text, json_object
+
+    # single backslashes aren't valid JSON escapes: they're read as backslashes (and \\ and \u stay as they are)
+    data = json_object(r'{"x": "What does $\sigma$ do? $\\sigma$ too, and café", "y": "$\underline{a}$"}')
+    assert data == {"x": "What does $\\sigma$ do? $\\sigma$ too, and café", "y": "$\\underline{a}$"}
+    # escapes JSON does know turn into control characters: inside math they go back to LaTeX; elsewhere they stay
+    data = json_object(r'{"x": "$\tau$, $\frac{1}{2}$ and $\beta$, $\nabla f$; then a new line:\nok"}')
+    assert _text(data["x"], 500) == "$\\tau$, $\\frac{1}{2}$ and $\\beta$, $\\nabla f$; then a new line:\nok"
+    assert json_object("no JSON here") is None and json_object('{"x": [1, 2') is None
+
+
+def test_quizzes_are_written_without_the_models_reasoning(monkeypatch):
+    import asyncio
+
+    import httpx
+
+    from app import llm
+    from app.quiz import complete_json
+
+    sent = []
+
+    async def fake_post(self, url, json=None, headers=None):
+        sent.append(json)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "{}"}}], "usage": {"cost": 0.001}},
+                              request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    asyncio.run(llm.complete("m", [], 100, reasoning_effort="off"))
+    asyncio.run(llm.complete("m", [], 100, reasoning_effort="low"))
+    asyncio.run(llm.complete("m", [], 100))
+    assert [s.get("reasoning") for s in sent] == [{"enabled": False}, {"effort": "low"}, None]
+
+    calls = []
+
+    async def picky(model, messages, max_tokens, reasoning_effort=None):   # a model that can't turn reasoning off
+        calls.append(reasoning_effort)
+        if reasoning_effort == "off":
+            raise llm.LLMError("Reasoning is mandatory for this endpoint and cannot be disabled.", 400)
+        return '{"questions": []}', {"cost": 0.001}
+
+    monkeypatch.setattr(llm, "complete", picky)
+    assert asyncio.run(complete_json("m", "system", "prompt", 100))[0] == '{"questions": []}'
+    assert calls == ["off", None]
+
+    async def broken(model, messages, max_tokens, reasoning_effort=None):
+        raise llm.LLMError("insufficient credits", 402)
+
+    monkeypatch.setattr(llm, "complete", broken)
+    with pytest.raises(llm.LLMError):
+        asyncio.run(complete_json("m", "system", "prompt", 100))
+
+
+def test_the_prompts_ask_for_exam_level_questions():
+    from app.quiz import SHORT_PROMPT, write_prompt
+
+    concepts, code = write_prompt("concepts", 5, [], []), write_prompt("code", 5, [], [])
+    assert "exam level" in concepts and "List three" in concepts and "small numbers" in concepts
+    assert "exam level" in code and "one to four lines" in code and "type(e).__name__" in code
+    assert "never refer to \"the figure\"" in concepts and "work out in their head" in code
+    assert "your own small examples" in concepts and "your own small data" in code
+    assert "any correct ones count" in SHORT_PROMPT
+
+
 # ---------------------------------------------------------------- topics
 
 def test_topics_are_weeks_of_slides_and_notebooks(client):
@@ -264,6 +329,7 @@ def test_writing_and_grading_cost_the_student(client, monkeypatch):
     ]}), json.dumps({"verdict": "partial", "feedback": "Close, but say why."})]
 
     async def fake_complete(model, messages, max_tokens, reasoning_effort=None):
+        assert reasoning_effort == "off"                  # no reasoning first: it's slower and can use up the reply
         prompts.append(messages[-1]["content"])
         return replies.pop(0), {"prompt_tokens": 1000, "completion_tokens": 300, "cost": 0.002}
 

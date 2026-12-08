@@ -1119,7 +1119,7 @@ async def get_notebook(name: str, request: Request):
 # ======================================================================= Quiz me (students)
 
 QUIZ_BUSY: set[str] = set()             # actors whose quiz is being written, or whose short answer is being graded
-QUIZ_TOKENS = {5: 6000, 10: 10000}      # room for the model's reply when it writes a quiz (it pays only for what's used)
+QUIZ_TOKENS = {5: 12000, 10: 16000}     # room for the model's reply when it writes a quiz (it pays only for what's used)
 
 
 class QuizIn(BaseModel):
@@ -1193,11 +1193,6 @@ async def _model_cost(usage: dict[str, Any] | None, model: str) -> float:
     return llm.cost_from_usage(usage, await llm.get_model_info(model))
 
 
-async def _effort(s: settings_mod.Settings) -> str | None:
-    """The reasoning effort set for answers, when the model has one (as for answers in Ask)."""
-    supported = ((await llm.get_model_info(s.model)) or {}).get("supported_parameters") or []
-    return s.reasoning_effort if s.reasoning_effort and "reasoning" in supported else None
-
 
 @app.get("/api/quiz/scopes")
 async def quiz_scopes(request: Request):
@@ -1250,10 +1245,9 @@ async def new_quiz(body: QuizIn, request: Request):
                 previous = quiz_mod.recent_questions(conn, owner, body.kind, body.scope)
             prompt = quiz_mod.write_prompt(body.kind, body.size, excerpts, previous)
             system = quiz_mod.SYSTEM.format(course=s.course_name)
-            effort = await _effort(s)
             for _ in range(2):                       # once more if the reply had no usable questions
                 try:
-                    text, usage = await quiz_mod.complete_json(model, system, prompt, QUIZ_TOKENS[body.size], effort)
+                    text, usage = await quiz_mod.complete_json(model, system, prompt, QUIZ_TOKENS[body.size])
                 except llm.LLMError as exc:
                     log.warning("quiz: LLM error (status %s): %s", exc.status, exc)
                     failure = _friendly_llm_error(exc)
@@ -1348,7 +1342,7 @@ async def answer_quiz_question(quiz_id: int, position: int, body: QuizAnswerIn, 
                 prompt = quiz_mod.short_prompt(data, json.loads(row["sources"] or "[]"), answer)
                 try:
                     text, usage = await quiz_mod.complete_json(
-                        s.model, quiz_mod.SHORT_SYSTEM.format(course=s.course_name), prompt, 2000, await _effort(s))
+                        s.model, quiz_mod.SHORT_SYSTEM.format(course=s.course_name), prompt, 3000)
                 except llm.LLMError as exc:
                     log.warning("quiz grading: LLM error (status %s): %s", exc.status, exc)
                     raise HTTPException(502, _friendly_llm_error(exc))
