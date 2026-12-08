@@ -76,6 +76,9 @@ def test_predicted_output_is_compared_like_a_person_would():
     assert same_output("['a', 'b']", "[a, b]")                            # nor quotes
     assert same_output("a 1\nb 2", "a    1\nb    2\ndtype: int64")         # a Series' dtype line may be left out
     assert same_output("a 1\nb 2\ndtype: int64", "a    1\nb    2\ndtype: int64")
+    assert same_output("a 10\nb 20\n(3, 2)", "a    10\nb    20\nName: area, dtype: int64\n(3, 2)")   # anywhere
+    assert same_output("Ohio 101.63\nUtah nan", "Ohio    101.633517\nUtah           NaN\ndtype: float64")
+    assert same_output("0.33", "0.3333") and not same_output("3", "3.4") and not same_output("101.6", "101.7")
     assert not same_output("[1 2]", "[1 2 3]")
     assert not same_output("(3)", "(3,)")
     assert not same_output("True", "False")
