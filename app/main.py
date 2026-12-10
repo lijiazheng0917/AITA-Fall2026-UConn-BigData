@@ -163,11 +163,12 @@ def me_payload(actor: Actor) -> dict[str, Any]:
     s = settings_mod.load()
     if actor.kind == "staff":
         return {"role": "staff", "name": "Course staff", "course_name": s.course_name, "course_term": s.course_term,
-                "site_name": s.site_name, "unlimited": True}
+                "site_name": s.site_name, "welcome_note": s.welcome_note, "unlimited": True}
     st = actor.student
     payload = {
         "role": "student", "name": st["name"], "student_no": st["student_no"],
-        "course_name": s.course_name, "course_term": s.course_term, "site_name": s.site_name, "unlimited": False,
+        "course_name": s.course_name, "course_term": s.course_term, "site_name": s.site_name,
+        "welcome_note": s.welcome_note, "unlimited": False,
         "budget_visible": s.show_budget,
     }
     if s.show_budget:   # otherwise amounts never leave the server
@@ -2471,6 +2472,7 @@ class SettingsIn(BaseModel):
     course_name: str | None = Field(default=None, max_length=100)
     course_term: str | None = Field(default=None, max_length=80)
     site_name: str | None = Field(default=None, max_length=60)
+    welcome_note: str | None = Field(default=None, max_length=2000)
     id_label: str | None = Field(default=None, max_length=40)
     model: str | None = Field(default=None, max_length=200)
     reasoning_effort: str | None = None
@@ -2504,7 +2506,8 @@ async def admin_put_settings(body: SettingsIn, request: Request):
     updates = body.model_dump(exclude_none=True)
     if "reasoning_effort" in updates and updates["reasoning_effort"] not in settings_mod.REASONING_CHOICES:
         raise HTTPException(400, "Invalid reasoning effort.")
-    for key in ("course_name", "course_term", "site_name", "id_label", "model", "embedding_model", "system_prompt"):
+    for key in ("course_name", "course_term", "site_name", "welcome_note", "id_label", "model", "embedding_model",
+                "system_prompt"):
         if key in updates:
             updates[key] = str(updates[key]).strip()
     if updates.get("model") == "":

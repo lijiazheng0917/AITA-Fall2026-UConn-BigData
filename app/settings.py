@@ -12,6 +12,8 @@ DEFAULTS: dict[str, str] = {
     "course_name": "My Course",
     "course_term": "",                  # a line above the course name on the sign-in page, e.g. "UConn · Fall 2026"
     "site_name": "AI TA",               # what the site is called on the sign-in page and in the browser tab
+    "welcome_note": "",                 # a note on the Ask page under the example questions (Markdown), e.g. what the AI
+                                        # can and can't see; empty: no note
     "id_label": "Student ID",
     "model": "deepseek/deepseek-v4.1-flash-1017",
     "reasoning_effort": "low",
@@ -29,6 +31,7 @@ class Settings:
     course_name: str
     course_term: str
     site_name: str
+    welcome_note: str
     id_label: str
     model: str
     reasoning_effort: str
@@ -65,6 +68,7 @@ def load() -> Settings:
         course_name=raw["course_name"].strip() or DEFAULTS["course_name"],
         course_term=raw["course_term"].strip()[:80],
         site_name=raw["site_name"].strip()[:60] or DEFAULTS["site_name"],
+        welcome_note=raw["welcome_note"].strip()[:2000],
         id_label=raw["id_label"].strip()[:40] or DEFAULTS["id_label"],
         model=raw["model"].strip() or DEFAULTS["model"],
         reasoning_effort=effort if effort in REASONING_CHOICES else DEFAULTS["reasoning_effort"],

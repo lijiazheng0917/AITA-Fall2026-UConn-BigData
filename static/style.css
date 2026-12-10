@@ -274,6 +274,8 @@ label > input, label > textarea, label > select { margin-top: 4px; color: var(--
 .welcome h2 { margin: 0 0 6px; font-size: 18px; }
 .welcome ul { margin: 6px 0 0; padding-left: 20px; }
 .welcome .examples li { margin: 2px 0; }
+/* the course staff's note under the examples (Settings), e.g. what the AI can and can't see */
+.welcome-note { margin-top: 12px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--stripe); font-size: 14px; }
 .example-q { border: none; background: none; padding: 1px 0; color: var(--accent); text-align: left; white-space: normal; font: inherit; }
 .example-q:hover { text-decoration: underline; background: none; border: none; }
 .typing span { display: inline-block; width: 7px; height: 7px; margin-right: 4px; border-radius: 50%; background: var(--faint); animation: blink 1.2s infinite both; }

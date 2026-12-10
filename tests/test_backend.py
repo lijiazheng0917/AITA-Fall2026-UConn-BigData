@@ -559,6 +559,19 @@ def test_settings_roundtrip(client):
     assert client.get("/api/config").json()["site_name"] == "AI TA"
     assert client.put("/api/admin/settings", json={"reasoning_effort": "turbo"}).status_code == 400
     assert client.put("/api/admin/settings", json={"model": "   "}).status_code == 400
+    # a note on the Ask page, under the example questions: none until the staff write one
+    assert client.get("/api/admin/settings").json()["welcome_note"] == ""
+    assert client.get("/api/me").json()["welcome_note"] == ""
+    note = "**What I know**\n✅ **In it:** the lecture slides.\n❌ **Not in it:** the final exam itself."
+    assert client.put("/api/admin/settings", json={"welcome_note": f"  {note}\n "}).json()["welcome_note"] == note
+    assert client.put("/api/admin/settings", json={"welcome_note": "x" * 2001}).status_code == 422
+    add_student(client)
+    login_student(client)
+    assert client.get("/api/me").json()["welcome_note"] == note                 # students see it too
+    client.post("/api/logout")
+    staff_login(client)
+    client.put("/api/admin/settings", json={"welcome_note": "  "})
+    assert client.get("/api/me").json()["welcome_note"] == ""                   # emptied: no note
 
 
 def test_delete_material_rebuilds_index(client):

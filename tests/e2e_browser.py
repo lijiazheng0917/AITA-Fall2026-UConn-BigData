@@ -141,6 +141,9 @@ def main() -> int:
             page.click("#admin-tabs button[data-tab=settings]")
             course = page.get_by_label("Course name", exact=True)
             course.fill("Intro to Machine Learning")
+            # a note for the Ask page, under the example questions: what the AI can and can't see
+            page.get_by_label(re.compile("Note on the Ask page")).fill(
+                "**What I know**\n✅ **In it:** the lecture slides.\n❌ **Not in it:** the final exam itself.")
             page.click("button:has-text('Save settings')")
             expect(page.locator("#toast")).to_contain_text("Saved")
             expect(page.locator("#course-title")).to_have_text("Intro to Machine Learning")
@@ -169,6 +172,11 @@ def main() -> int:
             expect(page.locator(".welcome")).not_to_contain_text("hints, not answers")
             expect(page.locator(".welcome .example-q")).to_have_count(3)
             expect(page.locator(".welcome .example-q").nth(1)).to_contain_text('"lecture01" lecture')   # the latest lecture
+            note = page.locator(".welcome .examples + .welcome-note")                # the staff's note, under the examples
+            expect(note.locator("strong").first).to_have_text("What I know")
+            expect(note).to_contain_text("Not in it: the final exam itself.")
+            assert note.inner_text().count("\n") >= 2                              # each line on a line of its own
+            shot("05c-welcome-note")
             page.locator(".welcome .example-q").first.click()
             assert page.input_value("#chat-input") == "Why did I lose points on my homework?"
             page.fill("#chat-input", "Which week is the midterm exam?")

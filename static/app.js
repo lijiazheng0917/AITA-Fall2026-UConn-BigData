@@ -306,6 +306,15 @@ async function loadExampleTopics() {
   if (list) list.replaceWith(examplesList());
 }
 
+/** The course staff's note under the examples (Settings), e.g. what the AI can and can't see; none if it's empty. */
+function welcomeNote() {
+  const text = (state.me.welcome_note || '').trim();
+  if (!text) return null;
+  const box = el('div', { class: 'welcome-note md' });
+  box.innerHTML = renderMarkdown(text);
+  return box;
+}
+
 function showWelcome() {
   state.conversationId = null;
   const course = state.me.course_name || 'this course';
@@ -313,6 +322,7 @@ function showWelcome() {
     el('h2', {}, `Hi! I'm the AI TA for ${course}.`),
     el('div', {}, 'You can ask me about your homework, the lectures, your code, or anything else in the course. For example:'),
     examplesList(),
+    welcomeNote(),
     el('div', { class: 'muted small', style: 'margin-top:8px' },
       'Click an example to start with it. Click the [1], [2] marks in an answer to see the course material it comes from. '
       + 'To go through the slides page by page, open "Lectures". To test yourself before the exam, try "Quiz me".')));
