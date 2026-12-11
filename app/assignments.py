@@ -127,18 +127,24 @@ def commentable_cells(nb: dict[str, Any]) -> set[int]:
     return {n for n, c in enumerate(notebook_cells(nb), start=1) if c.get("cell_type") in ("code", "markdown")}
 
 
-def parse_annotations(text: str, code_cells: set[int]) -> list[dict[str, Any]]:
-    """The model's margin comments, kept only if they point at a real cell; at most 10."""
+def comment_list(text: str) -> list[Any] | None:
+    """The "comments" list in the model's reply ([] when it says there's nothing to comment on), or None when the reply
+    has none: it's empty, or not the JSON asked for."""
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end < start:
-        return []
+        return None
     try:
         data = json.loads(text[start:end + 1])
     except ValueError:
-        return []
+        return None
     items = data.get("comments") if isinstance(data, dict) else None
+    return items if isinstance(items, list) else None
+
+
+def parse_annotations(text: str, code_cells: set[int]) -> list[dict[str, Any]]:
+    """The model's margin comments, kept only if they point at a real cell; at most 10."""
     out: list[dict[str, Any]] = []
-    for item in items if isinstance(items, list) else []:
+    for item in comment_list(text) or []:
         if not isinstance(item, dict):
             continue
         try:
@@ -660,22 +666,37 @@ class Jobs:
         await asyncio.gather(*(one(r) for r in rows))
 
     async def _annotate(self, row: Any, feedback: str, model: str) -> None:
-        """Place the feedback's points beside the cells they're about (the "margin comments")."""
+        """Place the feedback's points beside the cells they're about (the "margin comments"). It's a short placing
+        job, so the model doesn't reason first: its reasoning could use up the reply and leave nothing. A reply without
+        the comments asked for is asked for once more; if it's still without them, the comments are left unmade (not
+        saved as "none"), so the next "Write AI feedback" tries again."""
+        cost = 0.0
         try:
             nb = load_notebook(row["stored"])
             messages = [{"role": "system", "content": ANNOTATE_SYSTEM},
                         {"role": "user", "content": ANNOTATE_PROMPT.format(
                             notebook=annotation_notebook_text(nb), feedback=feedback)}]
-            text, usage = await llm.complete(model, messages, max_tokens=3000, reasoning_effort="low")
+            text = ""
+            for _ in range(2):
+                text, usage = await llm.complete_without_reasoning(model, messages, max_tokens=3000)
+                cost += llm.cost_from_usage(usage, None)
+                if comment_list(text) is not None:
+                    break
+            else:
+                raise RuntimeError(f"no comments in the model's reply ({len(text)} characters)")
             notes = parse_annotations(text, commentable_cells(nb))
             if not re.search(r"❌|⚠", feedback):         # nothing in the feedback lost points: only tips, never "needs fixing"
                 notes = [{**x, "mark": "💡"} for x in notes]
             with db.get_conn() as conn:
                 conn.execute("UPDATE submissions SET annotations = ?, feedback_cost_usd = feedback_cost_usd + ? "
                              "WHERE id = ? AND feedback = ?",           # unless the feedback changed meanwhile
-                             (json.dumps(notes, ensure_ascii=False), llm.cost_from_usage(usage, None), row["id"], feedback))
+                             (json.dumps(notes, ensure_ascii=False), cost, row["id"], feedback))
         except Exception as exc:
             log.warning("comments for submission %s failed: %s", row["id"], exc)
+            if cost:                                   # what the replies cost still counts
+                with db.get_conn() as conn:
+                    conn.execute("UPDATE submissions SET feedback_cost_usd = feedback_cost_usd + ? WHERE id = ?",
+                                 (cost, row["id"]))
 
     async def _answers(self, a: Any, redo: bool) -> None:
         s = settings_mod.load()

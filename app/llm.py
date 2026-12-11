@@ -146,6 +146,20 @@ async def complete(
     return str(content), body.get("usage")
 
 
+async def complete_without_reasoning(model: str, messages: list[dict[str, Any]],
+                                     max_tokens: int) -> tuple[str, dict[str, Any] | None]:
+    """A completion with the model's reasoning switched off, for short, well-defined jobs (writing a quiz, placing
+    comments beside code): a model that reasons by default counts its reasoning against max_tokens, can use them all
+    up and return nothing, and the reasoning makes these jobs slower and dearer without making them better. A model
+    that can't switch reasoning off is asked again without that."""
+    try:
+        return await complete(model, messages, max_tokens, reasoning_effort="off")
+    except LLMError as exc:
+        if exc.status != 400 or "reason" not in str(exc).lower():
+            raise
+        return await complete(model, messages, max_tokens)
+
+
 def _decode_embedding(value: Any) -> list[float]:
     if isinstance(value, str):  # base64-encoded little-endian float32
         raw = base64.b64decode(value)

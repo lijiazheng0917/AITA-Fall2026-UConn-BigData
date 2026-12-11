@@ -675,14 +675,8 @@ def redo_questions(conn: sqlite3.Connection, quiz: sqlite3.Row,
 
 
 async def complete_json(model: str, system: str, prompt: str, max_tokens: int) -> tuple[str, dict[str, Any] | None]:
-    """One request to the model, asking it not to reason first: a model that reasons by default can spend all its
-    tokens on that and return no questions at all, and reasoning makes a quiz three times slower and dearer without
-    making it better (what the browser's check drops is about the same). A model that can't switch reasoning off is
-    asked again without that. The caller handles llm.LLMError."""
+    """One request to the model, without its reasoning: a model that reasons by default can spend all its tokens on
+    that and return no questions at all, and reasoning makes a quiz three times slower and dearer without making it
+    better (what the browser's check drops is about the same). The caller handles llm.LLMError."""
     messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
-    try:
-        return await llm.complete(model, messages, max_tokens=max_tokens, reasoning_effort="off")
-    except llm.LLMError as exc:
-        if exc.status != 400 or "reason" not in str(exc).lower():
-            raise
-        return await llm.complete(model, messages, max_tokens=max_tokens)
+    return await llm.complete_without_reasoning(model, messages, max_tokens)

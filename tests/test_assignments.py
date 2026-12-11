@@ -600,6 +600,45 @@ def test_margin_comments_are_checked():
              '{"cell": "x", "mark": "⚠️", "text": "no cell"}, {"cell": 31, "mark": "✗", "text": ""}]}\n```')
     assert parse_annotations(reply, {30, 31}) == [{"n": 30, "mark": "❌", "text": "X_test comes from the training set."}]
     assert parse_annotations("Sorry, I can't.", {1}) == [] and parse_annotations("{not json}", {1}) == []
+    # "no comments" said by the model is a list; an empty or garbled reply isn't one (it's asked for again)
+    from app.assignments import comment_list
+    assert comment_list('{"comments": []}') == [] and comment_list("") is None and comment_list('{"notes": []}') is None
+
+
+def test_comments_are_asked_for_again_when_the_reply_is_empty(client, fake_model, monkeypatch):
+    """A model that reasons first can use its whole reply on that and return nothing. Comments are asked for without
+    reasoning; an empty reply is asked for once more; and two empty replies leave the comments unmade, not "none",
+    so the next "Write AI feedback" makes them."""
+    from app import llm
+    aid, _ = setup_homework(client)
+    fake = llm.complete                          # the fixture's model
+    efforts, asked = [], {}
+    mode = {"empty": "always"}
+
+    async def flaky(model, messages, max_tokens, reasoning_effort=None):
+        prompt = messages[-1]["content"]
+        if "margin comments" in prompt:
+            efforts.append(reasoning_effort)
+            asked[prompt] = asked.get(prompt, 0) + 1
+            if mode["empty"] == "always" or (mode["empty"] == "first" and asked[prompt] == 1):
+                return "", {"cost": 0.0001}
+        return await fake(model, messages, max_tokens, reasoning_effort)
+
+    monkeypatch.setattr(llm, "complete", flaky)
+    client.post(f"/api/admin/assignments/{aid}/generate")
+    wait_generated(client, aid)
+    subs = client.get(f"/api/admin/assignments/{aid}/submissions").json()["submissions"]
+    assert subs and all(client.get(f"/api/admin/submissions/{s['id']}").json()["annotations"] is None for s in subs)
+    assert len(efforts) == 2 * len(subs) and set(efforts) == {"off"}         # asked twice each, never reasoning
+    assert all(s["feedback_state"] == "done" for s in subs)                  # the feedback itself is fine
+
+    mode["empty"], asked = "first", {}
+    client.post(f"/api/admin/assignments/{aid}/generate")                     # empty once, then the comments
+    wait_generated(client, aid)
+    sub = client.get(f"/api/admin/assignments/{aid}/submissions").json()["submissions"][0]
+    assert client.get(f"/api/admin/submissions/{sub['id']}").json()["annotations"] == [
+        {"n": 2, "mark": "⚠️", "text": "Use 100 trees here."}]
+    assert set(efforts) == {"off"}
 
 
 def test_a_heading_that_ran_into_the_text_is_repaired():
