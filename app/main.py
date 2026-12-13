@@ -29,7 +29,8 @@ from . import assignments, config, db, grades, llm, prompts, roster, security, s
 from . import attachments as attachments_mod
 from . import quiz as quiz_mod
 from . import settings as settings_mod
-from .ingest import MAX_CHUNK_CHARS, display_outputs, notebook_cell_pieces, notebook_cells, notebook_model_text, notebook_title, notebook_view
+from .ingest import (MAX_CHUNK_CHARS, display_outputs, first_heading, notebook_cell_pieces, notebook_cells, notebook_model_text,
+                     notebook_title, notebook_view)
 from .search import Hit, image_capable
 from .search import index_manager, material_files, natural_key
 
@@ -691,9 +692,11 @@ async def _sse(queue: asyncio.Queue) -> AsyncIterator[str]:
 
 
 EXAM_NOTE = (
-    "(Excerpts named like \"Midterm — Q7\" are questions from an exam that is over, with the course staff's model "
-    "answers; students can see them in Assignments, so you may discuss them in full. If there is an excerpt with the "
-    "student's exam score, it is only a total: say plainly that there's no record here of which questions lost points.)")
+    "(Excerpts named like \"Midterm — Q7\" or \"Midterm — all questions\" are from an exam that is over: students can "
+    "see it in Assignments, with the course staff's model answers, so you may discuss it in full. Asked for the exam "
+    "itself, say yes: it's in Assignments, and you can list its questions and go through any of them. If there is an "
+    "excerpt with the student's exam score, it is only a total: say plainly that there's no record here of which "
+    "questions lost points.)")
 
 
 OWN_WORK_NOTE = (
@@ -812,7 +815,8 @@ async def chat(body: ChatIn, request: Request):
             asked = OWN_WORK_NOTE + "\n" + asked
         if exam_hits:
             asked = EXAM_NOTE + "\n" + asked
-        messages = [{"role": "system", "content": prompts.system_prompt(s.system_prompt, s.course_name)}]
+        site = await asyncio.to_thread(_site_catalog, actor)
+        messages = [{"role": "system", "content": prompts.system_prompt(s.system_prompt, s.course_name, site)}]
         for h in history:
             messages.append({"role": h["role"], "content": h["content"][: config.HISTORY_MESSAGE_CHARS]})
         for name, text in attached.texts:
@@ -1036,6 +1040,20 @@ def _folder(rel: str) -> str:
 
 
 
+@functools.lru_cache(maxsize=256)
+def _notebook_info(path: str, mtime_ns: int) -> tuple[str, tuple[str, ...]]:
+    """A course notebook's title, and the packages it needs that the browser doesn't have."""
+    nb = json.loads(Path(path).read_text(encoding="utf-8"))
+    return notebook_title(nb, Path(path).stem), tuple(_unsupported(nb))
+
+
+@functools.lru_cache(maxsize=64)
+def _document_title(path: str, mtime_ns: int) -> str:
+    """A course document's first heading ("" if it has none)."""
+    heading = first_heading(Path(path).read_text(encoding="utf-8", errors="replace"))
+    return heading[1] if heading else ""
+
+
 def _course_notebooks() -> list[dict[str, Any]]:
     """The course notebooks: [{name, title, folder, unsupported}] ("unsupported": packages the browser doesn't have)."""
     out = []
@@ -1043,12 +1061,73 @@ def _course_notebooks() -> list[dict[str, Any]]:
         if path.suffix.lower() != ".ipynb":
             continue
         try:
-            nb = json.loads(path.read_text(encoding="utf-8"))
+            title, unsupported = _notebook_info(str(path), path.stat().st_mtime_ns)
         except Exception:
             continue
-        out.append({"name": rel, "title": notebook_title(nb, Path(rel).stem), "folder": _folder(rel),
-                    "unsupported": _unsupported(nb)})
+        out.append({"name": rel, "title": title, "folder": _folder(rel), "unsupported": list(unsupported)})
     return out
+
+
+def _site_catalog(actor: Actor) -> str:
+    """What's on the course site, for the system prompt. Without it the AI knows only the excerpts each question
+    brings in, so it can't say that the midterm is in Assignments, or list all the lectures. Only what this student
+    can open (a test account also sees hidden homework and exams). About 500 tokens for this course."""
+    folders: dict[str, dict[str, list[str]]] = {}
+    for d in index_manager.meta.get("decks", []):
+        pages = d.get("pages") or 0
+        folders.setdefault(d.get("folder") or "", {"slides": [], "notebooks": []})["slides"].append(
+            f"{d['title']} ({pages} slide{'s' if pages != 1 else ''})")
+    documents = []
+    for rel, path in material_files():
+        suffix, name = path.suffix.lower(), Path(rel).name
+        if suffix == ".pdf":
+            continue
+        try:
+            mtime = path.stat().st_mtime_ns
+            title, unsupported = (_notebook_info(str(path), mtime) if suffix == ".ipynb"
+                                  else (_document_title(str(path), mtime), ()))
+        except Exception:
+            continue
+        notes = [name] if title and title != Path(rel).stem else []
+        if unsupported:
+            notes.append(f"needs {' and '.join(unsupported)}, so it's read-only in the browser")
+        label = (title or name) + (f" ({'; '.join(notes)})" if notes else "")
+        if suffix == ".ipynb":
+            folders.setdefault(_folder(rel), {"slides": [], "notebooks": []})["notebooks"].append(label)
+        else:
+            documents.append(label)
+    order = sorted(folders, key=lambda f: (f == "", natural_key(f)))
+    lines = ["[What's on this course site]",
+             "This is everything students can open on the site. Use it when they ask what's available, where something "
+             "is, or for a list of materials; don't recite it otherwise. What a slide, notebook or exam question says, "
+             "you know only from the excerpts given with the question."]
+    for kind, heading in (("slides", "Lecture slides, in the Lectures tab (page by page, with AI notes on each slide):"),
+                          ("notebooks", "Course notebooks, in the Python practice tab (they run in the browser):")):
+        rows = [f"- {quiz_mod.folder_title(f)}: {'; '.join(folders[f][kind])}" for f in order if folders[f][kind]]
+        if rows:
+            lines += [heading, *rows]
+    if documents:
+        lines.append("Other course documents: " + "; ".join(documents))
+    with db.get_conn() as conn:
+        work = conn.execute(
+            "SELECT a.title, a.kind, a.visible, a.released, (SELECT COUNT(*) FROM exam_questions q WHERE q.assignment_id = a.id) "
+            "AS questions FROM assignments a" + ("" if actor.preview else " WHERE a.visible = 1") + " ORDER BY a.position, a.id"
+        ).fetchall()
+    rows = []
+    for a in work:
+        hidden = "" if a["visible"] else " (hidden from students; only test accounts see it)"
+        if a["kind"] == "homework":
+            feedback = "and the AI feedback on it" if a["released"] else "(its AI feedback isn't released yet)"
+            rows.append(f"- {a['title']}{hidden}: the handout; for students who submitted it, their own work {feedback}")
+        else:
+            n = f"{a['questions']} question{'s' if a['questions'] != 1 else ''}"
+            rows.append(f"- {a['title']}{hidden}: " + (
+                f"an exam that is over: its {n}, with the course staff's model answers" if a["released"]
+                else f"an exam: its {n} (the model answers aren't released yet)"))
+    if rows:
+        lines += ["Homework and exams, in the Assignments tab:", *rows]
+    lines.append("Practice quizzes: the Quiz me tab writes them from the slides and notebooks.")
+    return "\n".join(lines)
 
 
 @app.get("/api/notebooks")

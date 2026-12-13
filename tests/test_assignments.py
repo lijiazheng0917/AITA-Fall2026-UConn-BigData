@@ -245,8 +245,22 @@ def test_exam_questions_answers_and_release(client, fake_model):
     status, events = chat(client, split_question)
     q1 = next(s for s in events[0]["sources"] if s["source"] == "Midterm — Q1")
     assert q1["link"] == {"type": "assignment", "id": aid, "title": "Midterm", "qno": 1} and "Model answer" in q1["snippet"]
-    assert "questions from an exam that is over" in fake_model[-1]
+    assert "from an exam that is over" in fake_model[-1]
     assert not any(s["source"] == "Midterm — Q2" for s in events[0]["sources"])         # not the unrelated one
+    assert not any(s["source"] == "Midterm — all questions" for s in events[0]["sources"])   # it doesn't name the exam
+
+    # Asking for the exam itself, however it's spelled, brings in its whole list of questions: no question would match
+    # "do you have the midterm paper?", and the AI said there was no midterm (a student's question, Dec 12)
+    for asked in ("do you have misterm paper", "can I see the mid-term?", "期中试卷有吗", "any past papers to practice with?"):
+        status, events = chat(client, asked)
+        overview = events[0]["sources"][0]
+        assert overview["source"] == "Midterm — all questions", asked
+        assert overview["link"] == {"type": "assignment", "id": aid, "title": "Midterm"}    # opens the exam in Assignments
+        assert "an exam that is over" in overview["snippet"] and "Q1: x = [1, 33, 10]" in overview["snippet"]
+        assert "Q2: Given the input below" in overview["snippet"] and "Model answer" not in overview["snippet"]
+        assert "from an exam that is over" in fake_model[-1]
+    status, events = chat(client, "What is the format of the final exam paper?")        # the final isn't on the site
+    assert not any(s["source"] == "Midterm — all questions" for s in events[0]["sources"])
 
     # Asking how they did brings in their score, which is only a total
     client.post("/api/logout")
@@ -259,6 +273,65 @@ def test_exam_questions_answers_and_release(client, fake_model):
     assert first["source"] == "Midterm — your score" and "12.5 / 15" in first["snippet"] and "Only the total" in first["snippet"]
     status, events = chat(client, "What is mean pooling?")                         # not about how they did
     assert not any(s["source"] == "Midterm — your score" for s in events[0]["sources"])
+
+
+def test_a_question_names_an_exam_with_a_typo_or_two_words():
+    from app.assignments import names_exam
+    for asked in ("do you have misterm paper", "the MIDTERM?", "mid-term", "mid term questions", "midterms", "midtrem",
+                  "midterm exam"):
+        assert names_exam(asked, "Midterm"), asked
+    for asked in ("midtown", "the middle term", "my term paper", "intermediate", "what's on the exam?"):
+        assert not names_exam(asked, "Midterm"), asked
+    assert names_exam("the midterm 2", "Midterm 2") and not names_exam("the midterm", "Midterm 2")
+    assert names_exam("my final exam score", "Final Exam") and not names_exam("finally done", "Final Exam")
+    assert names_exam("exam 1 answers", "Exam 1") and not names_exam("homework 1 answers", "Exam 1")
+    assert not names_exam("the exam", "Exam")                       # a title of filler words only names nothing
+
+
+def test_the_ai_knows_whats_on_the_site(client, fake_model, monkeypatch):
+    """Every question comes with a list of what's on the site, so the AI can say where things are and list all
+    the lectures; a student sees only what they can open, a test account the hidden work too."""
+    from app import llm
+    from test_quiz import upload_course
+    staff_login(client)
+    add_student(client)
+    upload_course(client)
+    exam = client.post("/api/admin/assignments", json={"title": "Midterm", "kind": "exam"}).json()["id"]
+    docx = make_docx(["Q1: x = [1, 33, 10], x1, x2 = np.split(x, [1])", "write x1 and x2"])
+    client.post(f"/api/admin/assignments/{exam}/files", data={"role": "handout"},
+                files=[("files", ("midterm.docx", docx, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"))])
+    client.post(f"/api/admin/assignments/{exam}/generate")
+    wait_generated(client, exam)
+    client.patch(f"/api/admin/assignments/{exam}", json={"visible": True, "released": True})
+    hw = client.post("/api/admin/assignments", json={"title": "Homework 4", "kind": "homework"}).json()["id"]
+    client.patch(f"/api/admin/assignments/{hw}", json={"visible": True})
+    client.post("/api/admin/assignments", json={"title": "Homework 5", "kind": "homework"})          # hidden
+    systems = []
+
+    async def capture(model, messages, max_tokens, reasoning_effort=None):
+        systems.append(messages[0]["content"])
+        yield llm.StreamEvent("delta", "ok")
+        yield llm.StreamEvent("finish", "stop")
+
+    monkeypatch.setattr(llm, "stream_chat", capture)
+    login_student(client)
+    assert chat(client, "list all the slides and notebooks to study")[0] == 200
+    site = systems[-1][systems[-1].index("[What's on this course site]"):]
+    assert "How to cite the course materials" in systems[-1]                 # the rest of the system prompt stays
+    assert "- Week 1: intro (2 slides)" in site
+    assert "- Week 1: Lecture 2: Data cleaning (lecture02.ipynb)" in site
+    assert "- Week 9: Recurrent networks (rnn.ipynb; needs PyTorch, so it's read-only in the browser)" in site
+    assert "Other course documents: Syllabus (syllabus.md)" in site
+    assert "- Midterm: an exam that is over: its 1 question, with the course staff's model answers" in site
+    assert "- Homework 4: the handout;" in site and "isn't released yet" in site and "Homework 5" not in site
+    assert "Quiz me" in site
+    client.post("/api/logout")
+    staff_login(client)
+    student = client.get("/api/admin/students").json()["students"][0]
+    client.patch(f"/api/admin/students/{student['id']}", json={"preview": True})   # a test account sees hidden work too
+    login_student(client)
+    chat(client, "what's on the site?")
+    assert "- Homework 5 (hidden from students; only test accounts see it)" in systems[-1]
 
 
 def test_long_outputs_never_hide_later_cells():

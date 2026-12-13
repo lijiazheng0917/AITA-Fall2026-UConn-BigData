@@ -470,9 +470,64 @@ OWN_WORK_MIN_SCORE = 1.8    # about two: needed for other questions
 EXAM_WORD = re.compile(r"\b(?:exam|midterm|test)s?\b", re.I)
 HOW_THEY_DID = re.compile(r"\b(?:wrong|los[te]|scored?|scores|grades?|points?|mistakes?|missed|did i|my result)\b", re.I)
 
+# A question that names an exam, or asks for past exam papers, gets the exam's whole list of questions: asked "do you
+# have the midterm paper?", the AI would otherwise find no question that matches and say there's no midterm. The
+# final isn't on the site, so a question about it brings in the other exams' questions only if it names one.
+TITLE_FILLER = {"exam", "exams", "examination", "test", "tests", "paper", "papers", "the", "a", "an", "of", "and", "for"}
+PAST_PAPERS = re.compile(r"\b(?:(?:past|previous|old|practice|sample)\s+(?:exams?|papers?|tests?)|exam\s+papers?)\b"
+                         r"|试卷|考卷|期中", re.I)
+FINAL_EXAM = re.compile(r"\bfinals?\b|期末", re.I)
+_WORD = re.compile(r"[a-z]+|\d+")
+
+
+def _one_typo(a: str, b: str) -> bool:
+    """Whether two words are the same, or one typo apart: a letter wrong, missing, extra, or two letters swapped."""
+    if a == b:
+        return True
+    if abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        diff = [i for i in range(len(a)) if a[i] != b[i]]
+        return len(diff) == 1 or (len(diff) == 2 and diff[1] == diff[0] + 1
+                                   and a[diff[0]] == b[diff[1]] and a[diff[1]] == b[diff[0]])
+    short, long = (a, b) if len(a) < len(b) else (b, a)
+    i = 0
+    while i < len(short) and short[i] == long[i]:
+        i += 1
+    return short[i:] == long[i + 1:]
+
+
+def names_exam(query: str, title: str) -> bool:
+    """Whether a question names this exam: it has every word of the title that isn't just "exam" or the like, with
+    one typo allowed in words of five letters or more. "misterm", "mid-term", "mid term" and "midterms" all name
+    the Midterm; "midterm" alone doesn't name "Midterm 2"."""
+    keys = [w for w in _WORD.findall(title.lower()) if w not in TITLE_FILLER]
+    words = _WORD.findall(query.lower())
+    if not keys:
+        return False
+    if all(k.isdigit() for k in keys):        # "Exam 1": only the whole title will do, not any "1"
+        whole = " ".join(_WORD.findall(title.lower()))
+        return whole in " ".join(words) or whole.replace(" ", "") in words
+    seen = set(words) | {a + b for a, b in zip(words, words[1:])}
+    seen |= {w[:-1] for w in seen if len(w) > 3 and w.endswith("s")}
+    return all(k in seen if k.isdigit() or len(k) < 5 else any(_one_typo(k, w) for w in seen) for k in keys)
+
+
+def _exam_overview(title: str, questions: list[tuple[int, str]]) -> str:
+    lines = [f"{title}: an exam that is over. Students can open it in Assignments, where every question has the course "
+             f"staff's model answer. Its {len(questions)} question{'s' if len(questions) != 1 else ''}:"]
+    for qno, text in questions:
+        text = text.strip()
+        if not re.match(r"Q\s*\d+", text, re.I):
+            text = f"Q{qno}: {text}"
+        lines.append(text if len(text) <= 600 else text[:599].rstrip() + "…")
+    overview = "\n\n".join(lines)
+    return overview if len(overview) <= 8000 else overview[:8000].rstrip() + "\n… (the rest are in Assignments)"
+
 
 def exam_hits(query: str, student_id: int | None, preview: bool = False) -> list[search.Hit]:
-    """Questions of exams that are over, with their model answers, that relate to the question (often none).
+    """Exams that are over, with their model answers, as they relate to the question (often not at all): an exam's
+    whole list of questions when the question names it or asks for past papers, and the questions that match it.
 
     Only exams whose answers are released and that students can see (a test account sees the rest too):
     students already see these in Assignments. For a question about the student's own exam, also their score,
@@ -487,10 +542,23 @@ def exam_hits(query: str, student_id: int | None, preview: bool = False) -> list
         scores = conn.execute(
             "SELECT a.id, a.title, g.details FROM grades g JOIN assignments a ON a.id = g.assignment_id "
             "WHERE a.kind = 'exam' AND g.student_id = ?" + shown, (student_id,)).fetchall() if student_id else []
+    exams: dict[int, tuple[str, list[tuple[int, str]]]] = {}
+    for r in rows:
+        exams.setdefault(r["id"], (r["title"], []))[1].append((r["qno"], r["question"]))
+    named = [aid for aid, (title, _) in exams.items() if names_exam(query, title)]
+    if not named and PAST_PAPERS.search(query) and not FINAL_EXAM.search(query):
+        named = list(exams)
+    hits = []
+    for aid in named:
+        title, questions = exams[aid]
+        count = f"{len(questions)} question{'s' if len(questions) != 1 else ''}"
+        hits.append(search.Hit(f"{title} — all questions", count, _exam_overview(title, questions), 0.0,
+                               {"type": "assignment", "id": aid, "title": title}))
     docs = [(f"{r['title']} — Q{r['qno']}", "question and model answer", f"{r['question']}\n\nModel answer:\n{r['answer']}",
              {"type": "assignment", "id": r["id"], "title": r["title"], "qno": r["qno"]}) for r in rows]
-    hits = search.best_matches(query, docs, 2, OWN_WORK_MIN_SCORE)
-    if scores and EXAM_WORD.search(query) and HOW_THEY_DID.search(query):
+    hits += search.best_matches(query, docs, 2, OWN_WORK_MIN_SCORE)
+    about_exam = EXAM_WORD.search(query) or any(names_exam(query, r["title"]) for r in scores)
+    if scores and about_exam and HOW_THEY_DID.search(query):
         from .grades import score_of
         for r in scores:
             got = score_of(r["details"])

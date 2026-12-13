@@ -28,8 +28,10 @@ class Snippet(Protocol):
     text: str
 
 
-def system_prompt(template: str, course_name: str) -> str:
-    return template.replace("{course_name}", course_name).strip() + "\n\n" + CITATION_RULES
+def system_prompt(template: str, course_name: str, site: str = "") -> str:
+    """The TA's prompt, the citation rules, and what's on the course site (see main._site_catalog), if given."""
+    text = template.replace("{course_name}", course_name).strip() + "\n\n" + CITATION_RULES
+    return f"{text}\n\n{site.strip()}" if site.strip() else text
 
 
 def format_context(hits: Sequence[Snippet]) -> str:
