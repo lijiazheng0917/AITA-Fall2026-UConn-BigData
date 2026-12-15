@@ -811,6 +811,16 @@ body.resizing-row, body.resizing-row * { cursor: row-resize !important; user-sel
 .quiz-solution summary { cursor: pointer; color: var(--accent); font-size: 14px; margin-bottom: 6px; }
 .quiz-explanation { font-size: 14.5px; }
 .quiz-reveal .sources { margin-top: 4px; }
+.quiz-practice { justify-self: start; }
+.quiz-chat { margin-top: 14px; border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
+.quiz-chat summary { color: var(--primary); font-weight: 600; cursor: pointer; }
+.quiz-chat-log { display: flex; flex-direction: column; gap: 10px; max-height: min(48vh, 460px); overflow-y: auto; }
+.quiz-chat-log.streaming { height: min(48vh, 460px); }
+.quiz-chat-log:not(:empty) { margin-top: 12px; }
+.quiz-chat .bubble { font-size: 14px; min-width: 0; }
+.quiz-chat textarea { min-width: 0; flex: 1; }
+.quiz-chat .quiz-actions { margin: 12px 0; }
+.quiz-chat .muted.small { margin-top: 6px; }
 .quiz-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .quiz-reveal .rating { margin-top: 0; }
 .quiz-nav { display: flex; justify-content: space-between; align-items: center; gap: 10px; }

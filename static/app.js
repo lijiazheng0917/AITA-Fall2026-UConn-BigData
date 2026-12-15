@@ -233,17 +233,6 @@ window.quizMe = function quizMe(scope) {
   }
 };
 
-/** "Ask the AI about this" under a quiz question: a new chat in Ask, with the question ready to send (or edit). */
-window.askInChat = function askInChat(text) {
-  switchView('chat');
-  if (!state.streaming) showWelcome();
-  const input = $('#chat-input');
-  input.value = text;
-  autosize(input);
-  input.focus();
-  input.setSelectionRange(input.value.length, input.value.length);
-};
-
 /** Called from the assignments view: load a handout or submission into the practice area. */
 window.openInPractice = function openInPractice(notebook) {
   switchView('practice');

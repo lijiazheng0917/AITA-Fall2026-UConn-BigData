@@ -440,3 +440,59 @@ def test_course_staff_see_quizzes_answers_and_votes(client):
     assert client.delete(f"/api/admin/quizzes/{quiz['id']}").status_code == 200
     assert client.get("/api/admin/quizzes").json()["items"] == []
     assert stored(quiz["id"]) == []
+
+
+def test_quiz_chat_is_private_graded_and_resumable(client, monkeypatch):
+    from app import config, llm
+
+    setup_student(client)
+    quiz = client.post("/api/quizzes", json={"kind": "concepts", "scope": "Week-01", "size": 5}).json()
+    short = next(q for q in quiz["questions"] if q["type"] == "short")
+    choice = next(q for q in quiz["questions"] if q["type"] == "choice")
+    url = f"/api/quiz-questions/{short['id']}/chat"
+    body = {"message": "What did I miss?", "quiz_question_id": short["id"]}
+    assert client.get(url).status_code == 409
+    assert client.post("/api/chat", json=body).status_code == 409
+    graded = answer(client, quiz["id"], short["position"], answer="My first attempt").json()
+    item = next(q for q in graded["questions"] if q["id"] == short["id"])
+    assert client.get(url).json() == {"id": None, "messages": []}
+    points = answer(client, quiz["id"], choice["position"], answer="0").json()["points"]
+    seen = []
+
+    async def stream(model, messages, *args):
+        seen.append(messages)
+        yield llm.StreamEvent("delta", "Try a smaller example.")
+        yield llm.StreamEvent("finish", "stop")
+
+    async def no_info(model):
+        return None
+
+    monkeypatch.setattr(config, "OPENROUTER_API_KEY", "sk-test")
+    monkeypatch.setattr(llm, "stream_chat", stream)
+    monkeypatch.setattr(llm, "get_model_info", no_info)
+    assert client.post("/api/chat", json=body).status_code == 200
+    cid = client.get(url).json()["id"]
+    assert cid
+    for extra in ({"quiz_question_id": short["id"]}, {"conversation_id": cid}):
+        assert client.post("/api/chat", json={"message": "Another example?", **extra}).status_code == 200
+    assert len(seen) == 3
+    assert seen[-1][1]["content"] == body["message"]
+    for turn in seen:
+        prompt = turn[-1]["content"]
+        for value in (item["question"], item["feedback"], item["model_answer"], "My first attempt"):
+            assert json.dumps(value, ensure_ascii=False) in prompt
+        assert item["sources"][0]["source"] in prompt
+    assert len(client.get(url).json()["messages"]) == 6
+    other = {**body, "quiz_question_id": choice["id"]}
+    assert client.post("/api/chat", json={**other, "conversation_id": cid}).status_code == 409
+    assert client.post("/api/chat", json=other).status_code == 200
+    assert len(seen[-1]) == 2 and '"answer": "A"' in seen[-1][-1]["content"]
+    assert client.get(f"/api/quizzes/{quiz['id']}").json()["points"] == points
+    client.post("/api/logout")
+    staff_login(client)
+    assert client.get(f"/api/admin/conversations/{cid}").json()["title"].startswith("Quiz #")
+    add_student(client, name="John Smith", no="2024002")
+    login_student(client, no="2024002")
+    assert client.get(url).status_code == 404
+    assert client.post("/api/chat", json=body).status_code == 404
+    assert client.post("/api/chat", json={"message": "Explain", "conversation_id": cid}).status_code == 404

@@ -305,7 +305,7 @@ const Quiz = (() => {
     const card = el('div', { class: 'card quiz-card' },
       el('div', { class: 'quiz-qno' }, `Question ${current + 1} of ${quiz.questions.length}`, el('span', { class: 'quiz-type' }, TYPE_LABEL[q.type])),
       ...questionBody(q));
-    if (q.answered) card.append(reveal(q));
+    if (q.answered) card.append(reveal(q), questionChat(q));
     const later = firstOpen(current + 1);
     const nav = el('div', { class: 'quiz-nav' },
       current > 0 ? el('button', { type: 'button', class: 'ghost', onclick: () => go(current - 1) }, '← Previous') : el('span'),
@@ -453,31 +453,92 @@ const Quiz = (() => {
       sources.querySelector('.sources-title').textContent = 'Where this comes from';
       box.append(sources);
     }
-    const actions = el('div', { class: 'quiz-actions' },
-      el('button', { type: 'button', class: 'small', onclick: () => window.askInChat?.(askText(q)) }, 'Ask the AI about this'));
     const code = q.type === 'output' ? q.code                    // a task: what passed (or the model solution), with its checks
       : q.type === 'write' ? `${q.verdict === 'correct' ? q.answer : q.solution}\n\n${q.tests}` : null;
     if (code && codeRunner) {
-      actions.append(el('button', { type: 'button', class: 'small', onclick: (ev) => codeRunner(code, ev.currentTarget) }, 'Open in Python practice'));
+      box.append(el('button', { type: 'button', class: 'small quiz-practice', onclick: (ev) => codeRunner(code, ev.currentTarget) }, 'Open in Python practice'));
     }
-    box.append(actions, ratingBar({ id: q.id, rating: q.rating }, { url: `/api/quiz-questions/${q.id}/rating`, reasons: [] }));
+    box.append(ratingBar({ id: q.id, rating: q.rating }, { url: `/api/quiz-questions/${q.id}/rating`, reasons: [] }));
     return box;
   }
 
-  /** A question for Ask: the quiz question, the student's answer and the right one. */
-  function askText(q) {
-    const intro = 'I\'m practicing with a quiz question from the course';
-    if (q.type === 'choice') {
-      const options = q.options.map((o, i) => `${LETTERS[i]}. ${o}`).join('\n');
-      return `${intro}:\n\n${q.question}\n\n${options}\n\nI chose ${LETTERS[Number(q.answer)]}, and the right answer is ${LETTERS[q.correct]}. Can you explain why?`;
+  // A student can leave this question while its reply is streaming.
+  const pendingChats = new Map();
+
+  function questionChat(q) {
+    const log = el('div', { class: 'quiz-chat-log', role: 'log', 'aria-label': 'Question discussion' });
+    const input = el('textarea', { rows: 2, placeholder: 'Ask about your answer or the feedback…',
+      'aria-label': 'Follow-up question' });
+    const send = el('button', { class: 'primary', type: 'submit' }, 'Send');
+    const form = el('form', { class: 'slide-chat-form', onsubmit: (ev) => {
+      ev.preventDefault();
+      ask(input.value.trim());
+    } }, input, send);
+    input.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+        ev.preventDefault();
+        form.requestSubmit();
+      }
+    });
+    const prompts = [
+      [q.verdict === 'correct' ? 'Why is this right?' : 'What did I miss?',
+        q.verdict === 'correct' ? 'Why is my answer correct?' : 'What did I miss in my answer?'],
+      ['Explain more simply', 'Can you explain the feedback in simpler terms?'],
+      ['Give me a similar question', 'Give me a similar practice question. Let me try before showing the answer.'],
+    ];
+    const shortcuts = el('div', { class: 'quiz-actions' }, prompts.map(([label, message]) =>
+      el('button', { type: 'button', class: 'small', onclick: () => ask(message) }, label)));
+    const panel = el('details', { class: 'quiz-chat' },
+      el('summary', {}, 'Ask AI about this question'), log, shortcuts, form,
+      el('div', { class: 'muted small' }, 'Saved in Ask. Follow-ups and extra practice won’t change your score.'));
+    let ready = false;
+    let initialized = false;
+    function enable(value) {
+      ready = value;
+      send.disabled = !value;
+      shortcuts.querySelectorAll('button').forEach((b) => { b.disabled = !value; });
     }
-    if (q.type === 'short') {
-      return `${intro}:\n\n${q.question}\n\nMy answer: ${q.answer}\n\nCan you explain what a full answer is, and what I missed?`;
+    async function ask(message) {
+      if (!ready || !message) return;
+      enable(false);
+      const draft = input.value;
+      if (message === draft.trim()) input.value = '';
+      const request = askInto(log, { message, quiz_question_id: q.id }, { scroller: log });
+      pendingChats.set(q.id, request);
+      log.classList.add('streaming');
+      panel.scrollIntoView({ block: 'nearest' });
+      try {
+        const result = await request;
+        onQuota(result.quota);
+        if (!result.ok && !input.value) input.value = draft;
+      } finally {
+        log.classList.remove('streaming');
+        pendingChats.delete(q.id);
+        enable(true);
+      }
     }
-    if (q.type === 'output') {
-      return `${intro}. What does this code print?\n\n\`\`\`python\n${q.code}\n\`\`\`\n\nI predicted:\n\`\`\`\n${q.answer}\n\`\`\`\n\nIt prints:\n\`\`\`\n${q.run_output}\n\`\`\`\n\nCan you explain why, step by step?`;
-    }
-    return `${intro}: ${q.task}\n\nThe checks:\n\`\`\`python\n${q.tests}\n\`\`\`\n\nMy code:\n\`\`\`python\n${q.answer}\n\`\`\`\n\nCan you explain how to solve it?`;
+    enable(false);
+    panel.addEventListener('toggle', async () => {
+      if (!panel.open || initialized) return;
+      initialized = true;
+      log.textContent = 'Loading discussion…';
+      try {
+        await pendingChats.get(q.id);
+        const history = await api(`/api/quiz-questions/${q.id}/chat`);
+        log.replaceChildren();
+        for (const m of history.messages) {
+          if (m.role === 'user') addUserMessage(log, m.content);
+          else finishAssistant(addAssistantMessage(log), m.content, m.sources, m.status, null, m);
+        }
+        log.scrollTop = log.scrollHeight;
+        if (panel.open) panel.scrollIntoView({ block: 'nearest' });
+        enable(true);
+      } catch (err) {
+        log.textContent = err.message + ' Close and reopen to retry.';
+        initialized = false;
+      }
+    });
+    return panel;
   }
 
   // ---------------------------------------------------------------- the end of a quiz

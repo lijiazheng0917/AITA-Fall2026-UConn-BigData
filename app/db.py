@@ -188,6 +188,11 @@ CREATE TABLE IF NOT EXISTS quiz_questions (
     rating_seen  INTEGER NOT NULL DEFAULT 0,   -- course staff have looked at it
     UNIQUE (quiz_id, position)
 );
+
+CREATE TABLE IF NOT EXISTS quiz_chats (
+    question_id INTEGER PRIMARY KEY REFERENCES quiz_questions(id) ON DELETE CASCADE,
+    conversation_id INTEGER NOT NULL UNIQUE REFERENCES conversations(id) ON DELETE CASCADE
+);
 """
 
 

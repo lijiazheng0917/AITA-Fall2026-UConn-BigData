@@ -131,12 +131,29 @@ def main() -> int:
                     card.locator(".rating-form button:has-text('Send')").click()
                     expect(card.locator(".rating-thanks")).to_contain_text("course staff")
                     rated = True
-                if not asked and i == 1:                               # ask the AI about it: a new chat in Ask
-                    card.locator("button:has-text('Ask the AI about this')").click()
-                    expect(page.locator("#chat-view")).to_be_visible()
-                    expect(page.locator("#chat-input")).to_have_value(re.compile(r"I'm practicing with a quiz question"))
-                    page.locator(".tabs button[data-view=quiz]").click()
-                    expect(current(page).locator(".quiz-verdict")).to_be_visible()   # back where they were
+                if not asked and i == 1:
+                    card.locator(".quiz-chat summary").click()
+                    card.get_by_text("Give me a similar question", exact=True).click()
+                    expect(card.locator(".quiz-chat .assistant .rating")).to_have_count(1)
+                    card.get_by_role("textbox", name="Follow-up question").fill("Can I have a hint?")
+                    card.get_by_role("textbox", name="Follow-up question").press("Enter")
+                    expect(card.locator(".quiz-chat .assistant .rating")).to_have_count(2)
+                    page.locator(".quiz-dot").nth(0).click()
+                    current(page).locator(".quiz-chat summary").click()
+                    expect(current(page).locator(".quiz-chat-log")).to_be_empty()
+                    page.locator(".quiz-dot").nth(1).click()
+                    current(page).locator(".quiz-chat summary").click()
+                    expect(current(page).locator(".quiz-chat .assistant .rating")).to_have_count(2)
+                    expect(current(page).locator(".quiz-chat-log")).to_contain_text("Can I have a hint?")
+                    expect(current(page).locator(".quiz-chat .slide-chat-form")).to_be_in_viewport()
+                    shot("51b-quiz-chat")
+                    desktop = page.viewport_size
+                    page.set_viewport_size({"width": 390, "height": 844})
+                    panel = current(page).locator(".quiz-chat")
+                    panel.scroll_into_view_if_needed()
+                    assert panel.evaluate("e => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth")
+                    shot("51c-quiz-chat-phone")
+                    page.set_viewport_size(desktop)
                     asked = True
                 page.click("#quiz-next")
             expect(page.locator(".quiz-score")).to_have_text("4 / 5")

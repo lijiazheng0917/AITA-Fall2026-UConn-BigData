@@ -50,6 +50,7 @@ Practice quizzes the AI writes from the course materials, answered one question 
 - On one week's slides and notebooks, or on everything for the final review. The questions are new every time.
 - Concepts: multiple choice, checked at once, and short answers, graded by the AI. Each answer comes with an explanation and the slide or notebook cell it's about.
 - Code: "what does this print?" and "complete the code" tasks. The browser runs each question's code before the student sees it, so the right answer is what the code really prints, never the model's guess.
+- After grading, students can ask follow-up questions under the feedback or request a similar ungraded problem. Each question has its own conversation, also available in Ask and in the staff conversation log. Redoing a question starts a separate discussion.
 - At the end: the score, the slides to go over, and a button to redo just the missed questions. Staff see each student's quizzes, and the slides behind the questions students miss most.
 
 Around these: a personal page (scores, homework, and what their questions have cost: "Your TA is paying for you. You're welcome!"), a feedback form that can be anonymous, and an admin page for the course staff (roster and budgets, materials, assignments and grades, conversations, quizzes, settings).
