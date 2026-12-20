@@ -27,6 +27,7 @@ def main() -> int:
     (work / "letters.csv").write_text("x,y\n1,2\n", encoding="utf-8")
     (work / "gradebook.zip").write_bytes(gradebook_zip())
     (work / "midterm.docx").write_bytes(make_docx(["Midterm (15 pts)", "Q1: x = [1, 33, 10], x1, x2 = np.split(x, [1])", "write x1",
+                                                   "[Download the original Midterm PDF](/paper.pdf)",
                                                    "Q2: mean pooling of", [["1", "2"], ["3", "4"]]]))
     (work / "roster.csv").write_text("Name,NetID\nJane Doe,jdoe1\nLilian Late,llate2\n", encoding="utf-8")
     (work / "grades.csv").write_text("NetID,Name,Score,Notes\njdoe1,Jane Doe,18,Forest lacks n_estimators=100 (-2)\n", encoding="utf-8")
@@ -147,7 +148,11 @@ def main() -> int:
             page.locator(".deck-item", has_text="Midterm").click()
             expect(page.locator(".q-card").first).to_contain_text("x1 = [1]")
             expect(page.locator(".q-card").nth(1)).to_contain_text("will appear here")
-            expect(page.locator(".q-card table")).to_be_visible()
+            expect(page.locator(".assignment-title + .exam-download a")).to_have_attribute("href", "/paper.pdf")
+            expect(page.locator(".q-card .exam-download")).to_have_count(0)
+            expect(page.locator(".q-card > .exam-question + .feedback-card")).to_have_count(2)
+            expect(page.locator(".q-card .exam-question table")).to_be_visible()
+            assert page.locator(".q-card .exam-question").first.evaluate("e => getComputedStyle(e).borderStyle === 'solid'")
             page.locator(".q-card").first.click()
             expect(page.locator("#asg-context")).to_contain_text("Q1")
             expect(page.locator("#asg-chat .msg")).to_have_count(0)                      # a new assignment, a new chat

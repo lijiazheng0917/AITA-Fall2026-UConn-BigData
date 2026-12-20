@@ -157,8 +157,18 @@ const Assignments = (() => {
     const box = main();
     if (!a.questions.length) box.append(el('p', { class: 'muted' }, 'The questions haven\'t been uploaded.'));
     for (const q of a.questions) {
-      const question = el('div', { class: 'md' });
+      const question = el('div', { class: 'md exam-question' });
       question.innerHTML = renderMarkdown(q.question);
+      // Older exam handouts store the paper download as a paragraph in Q1.
+      if (q === a.questions[0]) {
+        for (const link of question.querySelectorAll(':scope > p > a:only-child')) {
+          const paragraph = link.parentElement;
+          if (paragraph.textContent.trim() !== link.textContent.trim() ||
+              !/^download\b.*\bpdf\b/i.test(link.textContent.trim())) continue;
+          paragraph.className = 'exam-download';
+          box.append(paragraph);
+        }
+      }
       const answer = el('div', { class: 'md' });
       if (q.answer) {
         answer.innerHTML = renderMarkdown(q.answer);
