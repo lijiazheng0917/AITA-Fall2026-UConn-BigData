@@ -151,6 +151,25 @@ function userKey() {
   return state.me.student_no || 'staff';
 }
 
+function showStudentNotice() {
+  const text = state.me.student_notice?.trim();
+  if (!text) return;
+  const key = `aita-notice-${state.me.course_term}-${userKey()}`;
+  try {
+    if (localStorage.getItem(key) === text) return;
+  } catch { /* Storage may be disabled. The dialog still works. */ }
+  const dialog = $('#student-notice');
+  const [title, ...body] = text.split('\n');
+  $('#notice-title').textContent = title;
+  $('#notice-body').innerHTML = renderMarkdown(body.join('\n').trim());
+  const dismiss = () => {
+    try { localStorage.setItem(key, text); } catch { /* optional */ }
+  };
+  dialog.onsubmit = dismiss;
+  dialog.oncancel = dismiss;
+  dialog.showModal();
+}
+
 function showApp() {
   const me = state.me;
   $('#login-view').classList.add('hidden');
@@ -172,6 +191,7 @@ function showApp() {
   showWelcome();
   const view = (location.hash || '').slice(1);
   if (['lectures', 'assignments', 'practice', 'quiz'].includes(view) || (view === 'profile' && student)) switchView(view);
+  if (student) showStudentNotice();
 }
 
 function switchView(view) {

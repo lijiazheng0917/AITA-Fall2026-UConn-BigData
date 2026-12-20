@@ -169,7 +169,7 @@ def me_payload(actor: Actor) -> dict[str, Any]:
     payload = {
         "role": "student", "name": st["name"], "student_no": st["student_no"],
         "course_name": s.course_name, "course_term": s.course_term, "site_name": s.site_name,
-        "welcome_note": s.welcome_note, "unlimited": False,
+        "welcome_note": s.welcome_note, "student_notice": s.student_notice, "unlimited": False,
         "budget_visible": s.show_budget,
     }
     if s.show_budget:   # otherwise amounts never leave the server
@@ -882,6 +882,8 @@ async def chat(body: ChatIn, request: Request):
         if exam_hits:
             asked = EXAM_NOTE + "\n" + asked
         site = await asyncio.to_thread(_site_catalog, actor)
+        if s.student_notice:
+            site += "\nCurrent notice from course staff to students (use when relevant):\n" + s.student_notice
         messages = [{"role": "system", "content": prompts.system_prompt(s.system_prompt, s.course_name, site)}]
         for h in history:
             messages.append({"role": h["role"], "content": h["content"][: config.HISTORY_MESSAGE_CHARS]})
@@ -2617,6 +2619,7 @@ class SettingsIn(BaseModel):
     course_name: str | None = Field(default=None, max_length=100)
     course_term: str | None = Field(default=None, max_length=80)
     site_name: str | None = Field(default=None, max_length=60)
+    student_notice: str | None = Field(default=None, max_length=2000)
     welcome_note: str | None = Field(default=None, max_length=2000)
     id_label: str | None = Field(default=None, max_length=40)
     model: str | None = Field(default=None, max_length=200)
@@ -2651,7 +2654,7 @@ async def admin_put_settings(body: SettingsIn, request: Request):
     updates = body.model_dump(exclude_none=True)
     if "reasoning_effort" in updates and updates["reasoning_effort"] not in settings_mod.REASONING_CHOICES:
         raise HTTPException(400, "Invalid reasoning effort.")
-    for key in ("course_name", "course_term", "site_name", "welcome_note", "id_label", "model", "embedding_model",
+    for key in ("course_name", "course_term", "site_name", "welcome_note", "student_notice", "id_label", "model", "embedding_model",
                 "system_prompt"):
         if key in updates:
             updates[key] = str(updates[key]).strip()

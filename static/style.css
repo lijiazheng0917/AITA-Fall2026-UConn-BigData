@@ -516,6 +516,11 @@ sup.cite:hover { text-decoration: underline; }
 .ai-context code { font-size: 12px; color: var(--text); }
 
 /* ---------- modal & toast */
+#student-notice { color: var(--text); padding: 0; width: min(480px, calc(100% - 32px)); margin: auto; }
+#student-notice::backdrop { background: rgba(15, 23, 42, .48); }
+#notice-body { overflow-wrap: anywhere; line-height: 1.6; }
+#notice-body p:first-child { margin-top: 0; }
+#notice-body p:last-child { margin-bottom: 0; }
 .modal { position: fixed; inset: 0; background: rgba(17, 24, 39, .45); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 50; }
 .modal-card { width: 100%; max-width: 520px; padding: 22px; display: grid; gap: 12px; }
 .modal-card h2 { margin: 0; font-size: 18px; }

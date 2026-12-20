@@ -144,6 +144,8 @@ def main() -> int:
             # a note for the Ask page, under the example questions: what the AI can and can't see
             page.get_by_label(re.compile("Note on the Ask page")).fill(
                 "**What I know**\n✅ **In it:** the lecture slides.\n❌ **Not in it:** the final exam itself.")
+            page.get_by_label("Student popup after sign-in").fill(
+                "Final exam review\n\nEmail [ta@example.edu](mailto:ta@example.edu) to review your answers.")
             page.click("button:has-text('Save settings')")
             expect(page.locator("#toast")).to_contain_text("Saved")
             expect(page.locator("#course-title")).to_have_text("Intro to Machine Learning")
@@ -163,6 +165,13 @@ def main() -> int:
             page.wait_for_url(BASE + "/")
             student_login(page, "2024001", shot=lambda: shot("05b-first-sign-in"))
             expect(page.locator("#app-view")).to_be_visible()
+            notice = page.get_by_role("dialog", name="Final exam review")
+            expect(notice).to_be_visible()
+            expect(notice.get_by_role("link")).to_have_attribute("href", "mailto:ta@example.edu")
+            notice.get_by_role("button", name="Got it").click()
+            page.reload()
+            expect(page.locator("#app-view")).to_be_visible()
+            expect(notice).to_be_hidden()
             corner = page.locator("#app-view .topbar .theme-toggle")          # the top right corner of the page
             box = corner.bounding_box()
             assert box["x"] + box["width"] > 1280 - 40 and box["y"] < 40, box
