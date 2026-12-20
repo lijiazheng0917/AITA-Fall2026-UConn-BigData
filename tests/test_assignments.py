@@ -241,10 +241,10 @@ def test_exam_questions_answers_and_release(client, fake_model):
     assert status == 200 and events[0]["sources"][0]["source"] == "Midterm — Q1"
     assert [s["link"] for s in events[0]["sources"][:2]] == [{"type": "assignment", "id": aid, "title": "Midterm", "qno": 1}] * 2
 
-    # Once released, a question on Ask finds the exam question it's about, with its model answer
+    # Once released, a question on Ask finds the exam question it's about, with its answer
     status, events = chat(client, split_question)
     q1 = next(s for s in events[0]["sources"] if s["source"] == "Midterm — Q1")
-    assert q1["link"] == {"type": "assignment", "id": aid, "title": "Midterm", "qno": 1} and "Model answer" in q1["snippet"]
+    assert q1["link"] == {"type": "assignment", "id": aid, "title": "Midterm", "qno": 1} and "Answer:" in q1["snippet"]
     assert "from an exam that is over" in fake_model[-1]
     assert not any(s["source"] == "Midterm — Q2" for s in events[0]["sources"])         # not the unrelated one
     assert not any(s["source"] == "Midterm — all questions" for s in events[0]["sources"])   # it doesn't name the exam
@@ -257,7 +257,7 @@ def test_exam_questions_answers_and_release(client, fake_model):
         assert overview["source"] == "Midterm — all questions", asked
         assert overview["link"] == {"type": "assignment", "id": aid, "title": "Midterm"}    # opens the exam in Assignments
         assert "an exam that is over" in overview["snippet"] and "Q1: x = [1, 33, 10]" in overview["snippet"]
-        assert "Q2: Given the input below" in overview["snippet"] and "Model answer" not in overview["snippet"]
+        assert "Q2: Given the input below" in overview["snippet"] and "Answer:" not in overview["snippet"]
         assert "from an exam that is over" in fake_model[-1]
     status, events = chat(client, "What is the format of the final exam paper?")        # the final isn't on the site
     assert not any(s["source"] == "Midterm — all questions" for s in events[0]["sources"])
@@ -322,7 +322,7 @@ def test_the_ai_knows_whats_on_the_site(client, fake_model, monkeypatch):
     assert "- Week 1: Lecture 2: Data cleaning (lecture02.ipynb)" in site
     assert "- Week 9: Recurrent networks (rnn.ipynb; needs PyTorch, so it's read-only in the browser)" in site
     assert "Other course documents: Syllabus (syllabus.md)" in site
-    assert "- Midterm: an exam that is over: its 1 question, with the course staff's model answers" in site
+    assert "- Midterm: an exam that is over: its 1 question, with the course staff's answers" in site
     assert "- Homework 4: the handout;" in site and "isn't released yet" in site and "Homework 5" not in site
     assert "Quiz me" in site
     client.post("/api/logout")

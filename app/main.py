@@ -694,7 +694,7 @@ async def _sse(queue: asyncio.Queue) -> AsyncIterator[str]:
 
 EXAM_NOTE = (
     "(Excerpts named like \"Midterm — Q7\" or \"Midterm — all questions\" are from an exam that is over: students can "
-    "see it in Assignments, with the course staff's model answers, so you may discuss it in full. Asked for the exam "
+    "see it in Assignments, with the course staff's answers, so you may discuss it in full. Asked for the exam "
     "itself, say yes: it's in Assignments, and you can list its questions and go through any of them. If there is an "
     "excerpt with the student's exam score, it is only a total: say plainly that there's no record here of which "
     "questions lost points.)")
@@ -867,7 +867,7 @@ async def chat(body: ChatIn, request: Request):
         own_hits = []   # the student's own homework, when it relates to the question
         if actor.student is not None and not body.assignment and question_id is None:
             own_hits = await asyncio.to_thread(assignments.own_work_hits, actor.student["id"], query, actor.preview)
-        exam_hits = []  # questions of exams that are over, with model answers (and the student's score if they ask)
+        exam_hits = []  # questions of exams that are over, with answers (and the student's score if they ask)
         if not body.assignment and not body.code and question_id is None:
             exam_hits = await asyncio.to_thread(assignments.exam_hits, query,
                                                 actor.student["id"] if actor.student is not None else None, actor.preview)
@@ -1190,8 +1190,8 @@ def _site_catalog(actor: Actor) -> str:
         else:
             n = f"{a['questions']} question{'s' if a['questions'] != 1 else ''}"
             rows.append(f"- {a['title']}{hidden}: " + (
-                f"an exam that is over: its {n}, with the course staff's model answers" if a["released"]
-                else f"an exam: its {n} (the model answers aren't released yet)"))
+                f"an exam that is over: its {n}, with the course staff's answers" if a["released"]
+                else f"an exam: its {n} (the answers aren't released yet)"))
     if rows:
         lines += ["Homework and exams, in the Assignments tab:", *rows]
     lines.append("Practice quizzes: the Quiz me tab writes them from the slides and notebooks.")
@@ -1591,8 +1591,8 @@ def _assignment_context(actor: Actor, focus: AssignmentFocus) -> tuple[list[Hit]
                 link = {"type": "assignment", "id": a["id"], "title": a["title"], "qno": q["qno"]}
                 hits.append(Hit(f"{a['title']} — Q{q['qno']}", "question", q["question"], 1.0, link))
                 if q["answer"]:
-                    hits.append(Hit(f"{a['title']} — Q{q['qno']}", "model answer", q["answer"], 1.0, link))
-            note = (f"(The student is asking about the {a['title']}, which is over. The question and its model answer are the "
+                    hits.append(Hit(f"{a['title']} — Q{q['qno']}", "answer", q["answer"], 1.0, link))
+            note = (f"(The student is asking about the {a['title']}, which is over. The question and its answer are the "
                     "first excerpts; explain freely.)")
             return hits, note, a["title"]
         if actor.student is None:      # course staff testing

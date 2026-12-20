@@ -161,7 +161,7 @@ def parse_annotations(text: str, code_cells: set[int]) -> list[dict[str, Any]]:
 
 
 EXAM_SYSTEM = (
-    "You are an expert teaching assistant for the course {course}. You write correct, concise model answers "
+    "You are an expert teaching assistant for the course {course}. You write correct, concise answers "
     "with explanations that students can learn from."
 )
 
@@ -515,7 +515,7 @@ def names_exam(query: str, title: str) -> bool:
 
 def _exam_overview(title: str, questions: list[tuple[int, str]]) -> str:
     lines = [f"{title}: an exam that is over. Students can open it in Assignments, where every question has the course "
-             f"staff's model answer. Its {len(questions)} question{'s' if len(questions) != 1 else ''}:"]
+             f"staff's answer. Its {len(questions)} question{'s' if len(questions) != 1 else ''}:"]
     for qno, text in questions:
         text = text.strip()
         if not re.match(r"Q\s*\d+", text, re.I):
@@ -526,7 +526,7 @@ def _exam_overview(title: str, questions: list[tuple[int, str]]) -> str:
 
 
 def exam_hits(query: str, student_id: int | None, preview: bool = False) -> list[search.Hit]:
-    """Exams that are over, with their model answers, as they relate to the question (often not at all): an exam's
+    """Exams that are over, with their answers, as they relate to the question (often not at all): an exam's
     whole list of questions when the question names it or asks for past papers, and the questions that match it.
 
     Only exams whose answers are released and that students can see (a test account sees the rest too):
@@ -554,7 +554,7 @@ def exam_hits(query: str, student_id: int | None, preview: bool = False) -> list
         count = f"{len(questions)} question{'s' if len(questions) != 1 else ''}"
         hits.append(search.Hit(f"{title} — all questions", count, _exam_overview(title, questions), 0.0,
                                {"type": "assignment", "id": aid, "title": title}))
-    docs = [(f"{r['title']} — Q{r['qno']}", "question and model answer", f"{r['question']}\n\nModel answer:\n{r['answer']}",
+    docs = [(f"{r['title']} — Q{r['qno']}", "question and answer", f"{r['question']}\n\nAnswer:\n{r['answer']}",
              {"type": "assignment", "id": r["id"], "title": r["title"], "qno": r["qno"]}) for r in rows]
     hits += search.best_matches(query, docs, 2, OWN_WORK_MIN_SCORE)
     about_exam = EXAM_WORD.search(query) or any(names_exam(query, r["title"]) for r in scores)

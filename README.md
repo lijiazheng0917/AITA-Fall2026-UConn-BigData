@@ -32,7 +32,7 @@ Each student's own homework and exams.
 - Their submitted notebook with the AI feedback, and comments beside the cells the feedback is about: ❌ needs fixing, ⚠️ partly right, 💡 tip.
 - The feedback agrees with the official grades. It's written from the TA's grading spreadsheet, so every deduction is explained and full marks never get invented criticism.
 - A chat about their homework. Clicking a cell makes it the subject of the next question.
-- Exams show their questions and, once the staff release them, the model answers.
+- Exams show their questions and, once the staff release them, the answers.
 - Students who didn't submit see only the original handout: no feedback, no answers and no AI help on that page.
 
 ### Python practice
